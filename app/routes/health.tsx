@@ -34,7 +34,6 @@ async function imageLibrary() {
 async function schemaCheck() {
   try {
     await prisma.botSettings.findFirst({ select: { savedNumbers: true } });
-    await prisma.finderProduct.findFirst({ select: { sku: true, description: true } });
     return { ok: true };
   } catch (e) {
     return { ok: false, error: String((e as Error).message ?? e).split("\n").filter(Boolean).slice(-2).join(" ").slice(0, 300) };

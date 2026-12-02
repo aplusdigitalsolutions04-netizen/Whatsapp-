@@ -4,7 +4,7 @@ A Shopify app for a WhatsApp-first store: a customer-service bot, live inbox, or
 
 - **WhatsApp bot** answers order, tracking and product questions in short numbered points (English, Hindi, Hinglish) and hands over to a person on request. A pop-up alert and a dashboard banner tell you which customer to attend.
 - **Order Update** keeps orders in sync with Shopify and a Google Sheet.
-- **Product Scrapper, Image Editor, SEO** are store tools that work on your Shopify catalogue.
+- **Image Editor, SEO** are store tools that work on your Shopify catalogue.
 
 Built with React Router 7, Prisma (SQLite), Baileys (WhatsApp Web) and the Shopify app packages.
 

@@ -20,7 +20,6 @@ ENV NODE_ENV=production \
     DATABASE_URL=file:/data/shoppilot.sqlite \
     WHATSAPP_AUTH_DIR=/data/wa-auth \
     WHATSAPP_MEDIA_DIR=/data/wa-media \
-    FINDER_MEDIA_DIR=/data/finder-media \
     IMAGE_EDITOR_DIR=/data/image-editor
 
 EXPOSE 3000

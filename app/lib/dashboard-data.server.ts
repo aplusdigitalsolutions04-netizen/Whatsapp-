@@ -18,7 +18,7 @@ export async function loadDashboardData(shop: string, range: number, now = Date.
 
   const [
     messages, enquiries, logs, humanOpen, botOpen, closed, waiting, failedEvents, errors24,
-    orderGroups, payGroups, ordersWindow, uncalled, uncalledList, callGroups, syncState, sheet, lastRun, settings, recent,
+    orderGroups, payGroups, ordersWindow, uncalled, uncalledList, callGroups, syncState, sheet, settings, recent,
     imageItems, imageFailedOpen, imageJobs, imageWorkers,
     newChatsCur, newChatsPrev, cityGroups, imageApplied, imageRestored, imageBackups, faqCount, faqOn, quickLanguages,
   ] = await Promise.all([
@@ -57,7 +57,6 @@ export async function loadDashboardData(shop: string, range: number, now = Date.
     prisma.orderSheet.groupBy({ by: ["callStatus"], where: { shop, status: "Unfulfilled" }, _count: { _all: true } }),
     prisma.orderSyncState.findUnique({ where: { shop } }),
     prisma.googleSheetConfig.findUnique({ where: { shop } }),
-    prisma.finderRun.findFirst({ where: { shop }, orderBy: { createdAt: "desc" }, include: { _count: { select: { products: { where: { isNew: true } } } } } }),
     prisma.botSettings.findUnique({ where: { shop } }),
     prisma.activityLog.findMany({ orderBy: { createdAt: "desc" }, take: 8 }),
     prisma.imageItem.findMany({
@@ -257,7 +256,6 @@ export async function loadDashboardData(shop: string, range: number, now = Date.
       aiEnabled: settings?.aiEnabled ?? false,
       sync: syncState && { lastSyncAt: syncState.lastSyncAt?.toISOString() ?? null, lastError: syncState.lastError },
       sheet: sheet && { title: sheet.spreadsheetTitle, lastPushAt: sheet.lastPushAt?.toISOString() ?? null, rows: sheet.lastPushRows, lastError: sheet.lastError },
-      finder: lastRun && { id: lastRun.id, status: lastRun.status, category: lastRun.category, found: lastRun._count.products, skipped: lastRun.skippedInStore, at: lastRun.createdAt.toISOString() },
     },
     images: {
       done: period(img.cur.done, img.prev.done),

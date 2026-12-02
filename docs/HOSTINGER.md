@@ -2,7 +2,7 @@
 
 ## Which Hostinger plan?
 This app needs a **permanently running Node process** (WhatsApp/Baileys keeps a live socket, the image editor
-runs background workers with sharp + background removal, Product Scrapper uses long jobs, data is SQLite on disk).
+runs background workers with sharp + background removal, data is SQLite on disk).
 Use a **Hostinger VPS** (KVM 2 or bigger, 2 vCPU / 8 GB recommended; Ubuntu 22.04/24.04).
 Shared/"Web Hosting" Node.js plans kill long-running processes and are not suitable.
 
@@ -54,7 +54,6 @@ Set `DATABASE_URL` to an absolute path outside the repo (add it to .env) and kee
 
 ## Notes
 - Run ONE instance only (SQLite + a single WhatsApp session).
-- Product Scrapper uses `playwright-core`; if a mode needs a real browser, install Chromium on the VPS.
 - Never commit `.env`; `.wa-auth` is a live WhatsApp login - keep it private.
 
 ## Hostinger Cloud Startup / managed Node.js (no Docker, no root)
@@ -72,7 +71,7 @@ For stable WhatsApp + image editor, use a VPS instead.
    so redeploys do not wipe them:
    `DATABASE_URL=file:/home/<user>/wery-data/shoppilot.sqlite`,
    `WHATSAPP_AUTH_DIR=/home/<user>/wery-data/wa-auth`, `WHATSAPP_MEDIA_DIR=/home/<user>/wery-data/wa-media`,
-   `FINDER_MEDIA_DIR=/home/<user>/wery-data/finder-media`, `IMAGE_EDITOR_DIR=/home/<user>/wery-data/image-editor`.
+   `IMAGE_EDITOR_DIR=/home/<user>/wery-data/image-editor`.
 6. Update `shopify.app.toml` (`application_url`, `redirect_urls`) to your domain and run `npm run deploy`.
 
 ## Any Node.js host (generic)

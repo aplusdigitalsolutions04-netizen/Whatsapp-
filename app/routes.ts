@@ -26,7 +26,6 @@ export default [
   // Resource routes
   route("api/avatar/:id", "routes/api.avatar.$id.tsx"),
   route("api/chat", "routes/api.chat.tsx"),
-  route("api/finder/*", "routes/api.finder.$.tsx"),
   route("api/image-editor/*", "routes/api.image-editor.$.tsx"),
   route("api/media/:id", "routes/api.media.$id.tsx"),
   route("api/send", "routes/api.send.tsx"),
@@ -46,7 +45,6 @@ export default [
     route("logs", "routes/app.logs.tsx"),
     route("order-sheet", "routes/app.order-sheet.tsx"),
     route("orders", "routes/app.orders.tsx"),
-    route("product-scrapper", "routes/app.product-scrapper.tsx"),
     route("products", "routes/app.products.tsx"),
     route("quick-replies", "routes/app.quick-replies.tsx"),
     route("seo", "routes/app.seo.tsx"),

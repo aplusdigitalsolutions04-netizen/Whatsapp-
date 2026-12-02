@@ -412,26 +412,7 @@ mark.wa-hit { background: #ffe9a8; color: inherit; border-radius: 3px; padding: 
 .os-legend i.st-Delivered { background: #dcecf5; }
 .os-legend i.st-RTO { background: #eadcee; }
 
-/* ---------- Product Scrapper ---------- */
-.fp-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
-.fp-full { grid-column: 1 / -1; }
-.fp-log { white-space: pre-wrap; font: 12px/1.5 ui-monospace, Consolas, monospace; background: var(--espresso); color: #efe3d2; border-radius: 10px; padding: 10px 12px; min-height: 140px; max-height: 260px; overflow: auto; }
-.fp-rows { display: flex; flex-direction: column; }
-.fp-row { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.fp-row:last-child { border-bottom: 0; }
-.fp-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: var(--beige); flex: none; }
-.fp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.orderly a.fp-title { font-weight: 600; color: var(--espresso); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orderly a.fp-title:hover { color: var(--mocha); text-decoration: underline; }
-.fp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); }
-.fp-meta b { color: var(--espresso); }
-.fp-meta s { color: var(--taupe); }
-.fp-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
-.orderly a.fp-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 9px; background: var(--mocha); color: #fff; text-decoration: none; font-weight: 600; font-size: 12.5px; }
-.orderly a.fp-btn:hover { background: var(--mocha-dark); color: #fff; }
-.orderly a.fp-btn.ghost { background: #fff; color: var(--mocha); border: 1px solid var(--sand); }
 .d-feed li form { margin: 0; }
-@media (max-width: 700px) { .fp-fields { grid-template-columns: 1fr; } }
 
 /* Order Update: counters by period */
 .os-scroll { overflow-x: auto; }

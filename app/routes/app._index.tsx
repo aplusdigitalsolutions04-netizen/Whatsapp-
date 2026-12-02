@@ -3,7 +3,7 @@ import { Link, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
   AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, BellRing, Bot, CheckCircle2, ClipboardList, MessagesSquare, Minus, PackageSearch,
-  Phone, ScanSearch, ShoppingBag, Smartphone, Users, WandSparkles, type LucideIcon,
+  Phone, ShoppingBag, Smartphone, Users, WandSparkles, type LucideIcon,
 } from "lucide-react";
 import { authenticate } from "../shopify.server";
 import { loadDashboardData } from "../lib/dashboard-data.server";
@@ -85,7 +85,6 @@ const GUIDE: { to: string; icon: LucideIcon; title: string; text: string }[] = [
   { to: "/app/conversations", icon: MessagesSquare, title: "Live Inbox", text: "All WhatsApp chats. The bot replies; you can take over any chat." },
   { to: "/app/enquiries", icon: PackageSearch, title: "Product Enquiries", text: "Which number asked for which product, and whether you had it." },
   { to: "/app/order-sheet", icon: ClipboardList, title: "Order Update", text: "Calling sheet for Shopify orders, synced live and mirrored to Google Sheet." },
-  { to: "/app/product-scrapper", icon: ScanSearch, title: "Product Scrapper", text: "Finds new in-stock products on other sites, skipping what you already sell." },
   { to: "/app/image-editor", icon: WandSparkles, title: "Image Editor", text: "Bulk product photos: remove backgrounds, resize, compress. You choose how many workers." },
   { to: "/app/quick-replies", icon: Bot, title: "Auto Replies", text: "Ready answers for common questions in English, Hindi and Hinglish." },
   { to: "/app/settings", icon: Smartphone, title: "Bot Settings", text: "Switch the bot on or off, edit its messages, add optional AI." },
@@ -143,8 +142,6 @@ export default function Dashboard() {
       nums: [[String(d.orders.total), "orders"], [String(d.pending.uncalled), "to call"]] },
     { to: "/app/image-editor", icon: WandSparkles, title: "Image Editor", state: d.images.active ? `Batch ${d.images.active.status}` : "Idle", tone: tone(d.pending.imageFailed > 0, d.pending.imageStopped > 0),
       nums: [[String(d.images.done.value), "photos"], [String(d.images.applied), "in store"]] },
-    { to: "/app/product-scrapper", icon: ScanSearch, title: "Product Scrapper", state: d.system.finder ? `Last run ${ago(d.system.finder.at)}` : "Not used yet", tone: d.system.finder?.status === "error" ? "bad" : "ok",
-      nums: [[String(d.system.finder?.found ?? 0), "new found"], [String(d.system.finder?.skipped ?? 0), "in store"]] },
     { to: "/app/integrations", icon: Smartphone, title: "IMS link", state: imsOn ? [imsLinked.lookup && "orders", imsLinked.send && "messages"].filter(Boolean).join(" + ") + " connected" : "Not set up", tone: imsOn ? (d.ims.lookupFailures ? "warn" : "ok") : "mute",
       nums: [[String(d.ims.lookupsIms), "IMS orders"], [String(d.ims.sent.value), "sent by IMS"]] },
     { to: "/app/order-sheet", icon: ShoppingBag, title: "Google Sheet", state: d.system.sheet ? (d.system.sheet.lastError ? "Update failed" : `Updated ${ago(d.system.sheet.lastPushAt)}`) : "Not connected", tone: d.system.sheet ? tone(!!d.system.sheet.lastError) : "mute",
@@ -468,23 +465,18 @@ export default function Dashboard() {
             </ul>
           )}
         </Card>
-        <Card title="Asked for, but you don't have" action={<Link to="/app/product-scrapper">Find them</Link>}>
+        <Card title="Asked for, but you don't have" action={<Link to="/app/enquiries">All enquiries</Link>}>
           {d.products.unavailable.length === 0 ? <p className="db-empty">Everything customers asked for was available.</p> : (
             <ul className="db-list">
               {d.products.unavailable.map((p) => (
                 <li key={p.query}>
-                  <Link to="/app/product-scrapper">
-                    <span className="db-list-main"><b>{p.query}</b><span>Candidate to source and add</span></span>
+                  <Link to="/app/enquiries">
+                    <span className="db-list-main"><b>{p.query}</b><span>Customers asked for this</span></span>
                     <span className="db-list-side"><Badge tone="warning">{p.count}×</Badge></span>
                   </Link>
                 </li>
               ))}
             </ul>
-          )}
-          {d.system.finder && (
-            <p className="db-note">
-              Last sourcing run: <b>{d.system.finder.category}</b> · {d.system.finder.found} new, {d.system.finder.skipped} already in store ({d.system.finder.status}, {ago(d.system.finder.at)})
-            </p>
           )}
         </Card>
       </div>

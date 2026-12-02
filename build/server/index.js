@@ -12,21 +12,19 @@ import "@shopify/shopify-app-react-router/adapters/node";
 import { shopifyApp, AppDistribution, ApiVersion, LoginErrorType, boundary } from "@shopify/shopify-app-react-router/server";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import { PrismaClient } from "@prisma/client";
-import { existsSync, readFileSync, mkdirSync, writeFileSync, rmSync, readdirSync, statSync, copyFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, writeFileSync, rmSync, readdirSync, copyFileSync } from "node:fs";
 import path from "node:path";
 import QRCode from "qrcode";
 import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, Browsers, DisconnectReason, downloadMediaMessage } from "@whiskeysockets/baileys";
-import { createDecipheriv, scryptSync, randomBytes, createCipheriv, timingSafeEqual, createHmac, createSign, createHash, randomUUID } from "node:crypto";
+import { createDecipheriv, scryptSync, randomBytes, createCipheriv, timingSafeEqual, createHmac, createSign, randomUUID } from "node:crypto";
 import { useRef, useEffect, useState, Fragment as Fragment$1, useCallback } from "react";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
-import { zipSync, ZipPassThrough, Zip, unzipSync } from "fflate";
-import * as cheerio from "cheerio";
-import { isIP } from "node:net";
+import { ZipPassThrough, Zip, unzipSync } from "fflate";
 import { fork } from "node:child_process";
 import os from "node:os";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
-import { BellRing, X, ChevronsRight, ChevronsLeft, Menu, LayoutDashboard, MessagesSquare, PackageSearch, ClipboardList, FileSpreadsheet, ScanSearch, WandSparkles, SearchCheck, Zap, Sparkles, Smartphone, Plug, ScrollText, Bot, ShoppingBag, AlertTriangle, CheckCircle2, ArrowRight, Users, Phone, ArrowUpRight, ArrowDownRight, Minus, Download, ImagePlus, Store, FileArchive, Play, RotateCcw, Camera, Scissors, Minimize2, Check, Eraser, Crop, Palette, FileImage, ChevronDown, UploadCloud, FolderPlus, Square, Trash2, Search, CloudUpload, Undo2, Sheet, ExternalLink, Plus, RefreshCw, ImageOff, FileUp } from "lucide-react";
+import { BellRing, X, ChevronsRight, ChevronsLeft, Menu, LayoutDashboard, MessagesSquare, PackageSearch, ClipboardList, FileSpreadsheet, WandSparkles, SearchCheck, Zap, Sparkles, Smartphone, Plug, ScrollText, Bot, ShoppingBag, AlertTriangle, CheckCircle2, ArrowRight, Users, Phone, ArrowUpRight, ArrowDownRight, Minus, Download, ImagePlus, Store, FileArchive, Play, RotateCcw, Camera, Scissors, Minimize2, Check, Eraser, Crop, Palette, FileImage, ChevronDown, UploadCloud, FolderPlus, Square, Trash2, Search, CloudUpload, Undo2, Sheet, ExternalLink, Plus, RefreshCw, ScanSearch, ImageOff, FileUp } from "lucide-react";
 import { useAppBridge } from "@shopify/app-bridge-react";
 if (process.env.NODE_ENV !== "production") {
   if (!global.prismaGlobal) {
@@ -89,8 +87,8 @@ const ENV = {
   appSecret: "WHATSAPP_APP_SECRET",
   verifyToken: "WHATSAPP_VERIFY_TOKEN"
 };
-const g$d = globalThis;
-const cache = g$d.__cloudCreds ?? (g$d.__cloudCreds = { values: /* @__PURE__ */ new Map(), timer: null });
+const g$c = globalThis;
+const cache = g$c.__cloudCreds ?? (g$c.__cloudCreds = { values: /* @__PURE__ */ new Map(), timer: null });
 function cred(name2) {
   return cache.values.get(name2) || process.env[ENV[name2]] || void 0;
 }
@@ -177,9 +175,9 @@ async function logEvent(args) {
     console.error("logEvent failed", redact(String(e)));
   }
 }
-function explainClose(code2, message = "") {
+function explainClose(code, message = "") {
   const m = message.toLowerCase();
-  switch (code2) {
+  switch (code) {
     case 401:
       return { title: "Logged out by WhatsApp", advice: "The number was removed from Linked devices on the phone, or WhatsApp ended the login. Scan the QR code again." };
     case 403:
@@ -220,9 +218,9 @@ function historyRow(r) {
       return { at, kind: "replaced", title: "Same login opened somewhere else", detail: explainClose(440).advice, code: 440 };
     case "bridge_closed": {
       const c = d.match(/code=(\d+)/);
-      const code2 = c ? Number(c[1]) : void 0;
-      const why = explainClose(code2, d);
-      return { at, kind: "disconnected", title: `Disconnected: ${why.title}${code2 ? ` (code ${code2})` : ""}`, detail: why.advice, code: code2 };
+      const code = c ? Number(c[1]) : void 0;
+      const why = explainClose(code, d);
+      return { at, kind: "disconnected", title: `Disconnected: ${why.title}${code ? ` (code ${code})` : ""}`, detail: why.advice, code };
     }
     default:
       return null;
@@ -303,15 +301,15 @@ function parseNumberList(raw) {
 }
 const inList = (phone, list2) => list2.some((n) => samePhone(n, phone));
 const FILE = path.join(path.resolve(process.env.WHATSAPP_AUTH_DIR || ".wa-auth"), "saved-contacts.json");
-const g$c = globalThis;
+const g$b = globalThis;
 function load$1() {
-  if (g$c.__savedContacts) return g$c.__savedContacts;
+  if (g$b.__savedContacts) return g$b.__savedContacts;
   const set = /* @__PURE__ */ new Set();
   try {
     if (existsSync(FILE)) for (const n of JSON.parse(readFileSync(FILE, "utf8"))) set.add(n);
   } catch {
   }
-  g$c.__savedContacts = set;
+  g$b.__savedContacts = set;
   return set;
 }
 let timer = null;
@@ -433,7 +431,7 @@ function parseBridgeMessage(m) {
 }
 const MEDIA_DIR = path.resolve(process.env.WHATSAPP_MEDIA_DIR || ".wa-media");
 const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
-const EXT$2 = {
+const EXT$1 = {
   "image/jpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
@@ -465,7 +463,7 @@ const INLINE_MIME = /* @__PURE__ */ new Set([
   "audio/aac",
   "application/pdf"
 ]);
-const ALLOWED_UPLOAD_MIME = new Set(Object.keys(EXT$2));
+const ALLOWED_UPLOAD_MIME = new Set(Object.keys(EXT$1));
 function kindFromMime(mime) {
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
@@ -477,7 +475,7 @@ function saveMedia(buffer, mime) {
   const m = baseMime(mime);
   if (buffer.length > MAX_MEDIA_BYTES) throw new Error("File is larger than 16 MB");
   mkdirSync(MEDIA_DIR, { recursive: true });
-  const file = `${randomBytes(12).toString("hex")}.${EXT$2[m] ?? "bin"}`;
+  const file = `${randomBytes(12).toString("hex")}.${EXT$1[m] ?? "bin"}`;
   writeFileSync(path.join(MEDIA_DIR, file), buffer);
   return { file, mime: m };
 }
@@ -508,11 +506,6 @@ function signedAvatarUrl(conversationId) {
   return `/api/avatar/${conversationId}?exp=${exp}&sig=${sign(`av-${conversationId}`, exp)}`;
 }
 const verifyAvatarSignature = (id2, exp, sig) => verifyMediaSignature(`av-${id2}`, exp, sig);
-function signedFinderUrl(path2) {
-  const exp = (Math.floor(Date.now() / 36e5) + 2) * 3600;
-  return `/api/finder/${path2.split("/").map(encodeURIComponent).join("/")}?exp=${exp}&sig=${sign(`finder:${path2}`, exp)}`;
-}
-const verifyFinderSignature = (path2, exp, sig) => verifyMediaSignature(`finder:${path2}`, exp, sig);
 function signedSeoUrl(path2) {
   const exp = (Math.floor(Date.now() / 36e5) + 2) * 3600;
   return `/api/seo/${path2.split("/").map(encodeURIComponent).join("/")}?exp=${exp}&sig=${sign(`seo:${path2}`, exp)}`;
@@ -667,17 +660,17 @@ function tokenize(text2) {
 function splitKeywords(raw) {
   return raw.split(/[,\n]/).map((k) => tokenize(k).join(" ")).filter((k) => k.length >= 2);
 }
-const STOP$1 = new Set(
+const STOP = new Set(
   "a an the is are am was were be do does did have has i me my mine we our you your it its this that these those and or but can could will would should may might to of for in on at by with from about as if so than then there here please pls tell know want need get give let how what when where why which who whom any some there ok okay hi hello hey kindly kya hai hain ho hoga hogi hota hoti ka ki ke ko se mein me main par aap aapka aapki aapke mera meri mere mujhe hum humko kaise kaisa kab kahan kaun kyun kyu kitna kitne kitni karna karni karo karun karein kare kar chahiye chahie bhi toh to ye yeh woh wo abhi bata batao bataiye bataye sakta sakte sakti sakata dena dijiye diya de do क्या है हैं हो का की के को से में पर मैं मेरा मेरी मुझे आप कैसे कब कहाँ कहां कौन क्यों कितना कितने करना करें करो चाहिए भी तो यह वह अभी बताओ बताइए".split(/\s+/)
 );
 const stem = (w) => /^[a-z]+$/.test(w) && w.length > 4 && w.endsWith("s") ? w.slice(0, -1) : w;
 function contentTokens(text2) {
-  return [...new Set(tokenize(text2).map(stem).filter((w) => !STOP$1.has(w)))];
+  return [...new Set(tokenize(text2).map(stem).filter((w) => !STOP.has(w)))];
 }
 const MAX_WORDS = 8;
 const FUZZY_MIN_COVERAGE = 0.66;
 let cached = null;
-function buildIndex$1(faqs) {
+function buildIndex(faqs) {
   const phrases = /* @__PURE__ */ new Map();
   const byToken = /* @__PURE__ */ new Map();
   for (const faq of faqs) {
@@ -686,10 +679,10 @@ function buildIndex$1(faqs) {
       if (k.split(" ").length <= MAX_WORDS && !phrases.has(k)) phrases.set(k, faq);
     }
     for (const line of (faq.questions ?? "").split("\n")) {
-      const tokens2 = contentTokens(line);
-      if (tokens2.length < 2) continue;
-      const q = { faq, tokens: tokens2 };
-      for (const t of tokens2) {
+      const tokens = contentTokens(line);
+      if (tokens.length < 2) continue;
+      const q = { faq, tokens };
+      for (const t of tokens) {
         const list2 = byToken.get(t);
         if (list2) list2.push(q);
         else byToken.set(t, [q]);
@@ -703,7 +696,7 @@ const signature = (faqs) => faqs.map(
 ).join("|");
 function matchFaq(text2, faqs) {
   const sig = signature(faqs);
-  if (!cached || cached.sig !== sig) cached = { ...buildIndex$1(faqs), sig };
+  if (!cached || cached.sig !== sig) cached = { ...buildIndex(faqs), sig };
   const index = cached;
   const words = tokenize(text2);
   let best = null;
@@ -1212,7 +1205,7 @@ function warrantyOf(lines) {
 const COMBO_WORDS = /\b(combo|bundle|kit|set of|pack of|with free|offer pack)\b/i;
 const INCLUDED_HDR = /^(?:what(?:'s|\s+is|\s+are)?\s+)?(?:included|in\s+the\s+box|in\s+the\s+pack(?:age)?|package\s+(?:contents|includes?|contains)|box\s+contents|(?:combo|bundle|kit|set|pack)\s+(?:includes?|contains|contents|details)|you\s+(?:will\s+)?get|includes?|contains|containing|contents)\b[\s:：-]*(.*)$/i;
 const OPTIONAL_HDR = /^(?:optional(?:\s+accessor(?:y|ies))?|not\s+included|excluded|sold\s+separately|available\s+separately|extra\s+accessor(?:y|ies)|add[- ]?ons?)\b[\s:：-]*(.*)$/i;
-const UNIT$1 = "pcs?|pieces?|packs?|nos?|units?|sets?|pairs?|reams?|rolls?";
+const UNIT = "pcs?|pieces?|packs?|nos?|units?|sets?|pairs?|reams?|rolls?";
 const NOT_QTY_NEXT = /^(gb|tb|mb|kb|inch|in|mp|w|v|mah|hz|ghz|mm|cm|kg|g|ml|l)\b/i;
 const cap = (s) => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 function qtyLabel(n, unit, L) {
@@ -1235,10 +1228,10 @@ function parseComboItem(raw) {
   if (m = s.match(/^(\d{1,3})\s*(?:x|×|\*)\s*(.+)$/i)) {
     qty = { n: Number(m[1]) };
     s = m[2];
-  } else if (m = s.match(new RegExp(`^(\\d{1,3})\\s*(${UNIT$1})\\b\\.?\\s*(?:of\\s+)?(.+)$`, "i"))) {
+  } else if (m = s.match(new RegExp(`^(\\d{1,3})\\s*(${UNIT})\\b\\.?\\s*(?:of\\s+)?(.+)$`, "i"))) {
     qty = { n: Number(m[1]), unit: m[2] };
     s = m[3];
-  } else if (m = s.match(new RegExp(`^(.+?)\\s*[-–:(]\\s*(\\d{1,3})\\s*(${UNIT$1})?\\)?$`, "i"))) {
+  } else if (m = s.match(new RegExp(`^(.+?)\\s*[-–:(]\\s*(\\d{1,3})\\s*(${UNIT})?\\)?$`, "i"))) {
     qty = { n: Number(m[2]), unit: m[3] };
     s = m[1];
   } else if (m = s.match(/^(.+?)\s*(?:x|×|\*)\s*(\d{1,3})$/i)) {
@@ -1291,7 +1284,7 @@ function extractCombo(p, labels) {
     if (section === "none") continue;
     const looksLikeSentence = l.text.length > 90 || /[.!?]\s+\S/.test(l.text);
     const spec = l.text.match(SPEC);
-    const quantityRow = !!spec && new RegExp(`^\\d{1,3}\\s*(?:${UNIT$1})?$`, "i").test(spec[2].trim());
+    const quantityRow = !!spec && new RegExp(`^\\d{1,3}\\s*(?:${UNIT})?$`, "i").test(spec[2].trim());
     if (l.blankBefore && count > 0 && !l.bullet || !l.bullet && !!spec && !quantityRow && !/^\d/.test(l.text) || looksLikeSentence) {
       section = "none";
       continue;
@@ -1700,7 +1693,7 @@ const settings_server = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.def
   resolveShop,
   saveSettings
 }, Symbol.toStringTag, { value: "Module" }));
-const norm$1 = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\s+/g, " ").trim();
+const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\s+/g, " ").trim();
 const AUTO_PATTERNS = [
   [/\b(auto[- ]?(reply|response|responder|generated)|automated (message|reply|response|assistant|greeting)|this is an automated|automatic (reply|response|message))\b/i, "says it is an automatic reply"],
   [/\b(i am|i'm|this is|you are chatting with|you're chatting with|chatting with)\s+(a |an |your |our |the )?((virtual|digital|ai|automated)\s+assistant|chat ?bot|bot)\b/i, "says it is a bot"],
@@ -1715,9 +1708,9 @@ function looksAutomated(text2, recentOut = [], recentIn = []) {
   const raw = String(text2 ?? "").trim();
   if (raw.length < 12) return null;
   for (const [re, why] of AUTO_PATTERNS) if (re.test(raw)) return why;
-  const n = norm$1(raw);
-  if (n.length >= 15 && recentOut.some((o) => norm$1(o) === n)) return "repeats a message JAZZ sent (an echo)";
-  if (n.length >= 60 && recentIn.filter((i) => norm$1(i) === n).length >= 2) return "the same long message again and again";
+  const n = norm(raw);
+  if (n.length >= 15 && recentOut.some((o) => norm(o) === n)) return "repeats a message JAZZ sent (an echo)";
+  if (n.length >= 60 && recentIn.filter((i) => norm(i) === n).length >= 2) return "the same long message again and again";
   return null;
 }
 const LOOP_LIMIT = 14;
@@ -1902,18 +1895,18 @@ const NO_PROBLEM = /\b(no|any)\s+(problem|problems|issue|issues|worries|worry|di
 function readConfirmation(text2) {
   const cleaned = String(text2 ?? "").toLowerCase().replace(NO_PROBLEM, " ").replace(/[.,!?;:()"'“”‘’]+/g, " ").replace(/\s+/g, " ").trim();
   if (!cleaned) return null;
-  const tokens2 = cleaned.split(" ");
-  const yes = tokens2.some((t) => YES$1.has(t)) || /^(theek|thik|sahi) hai/.test(cleaned);
-  const strongNo = tokens2.some((t) => NO$1.has(t) && !CHANGE.has(t));
-  const change = tokens2.some((t) => CHANGE.has(t));
-  const condition = tokens2.some((t) => CONDITION.has(t));
+  const tokens = cleaned.split(" ");
+  const yes = tokens.some((t) => YES$1.has(t)) || /^(theek|thik|sahi) hai/.test(cleaned);
+  const strongNo = tokens.some((t) => NO$1.has(t) && !CHANGE.has(t));
+  const change = tokens.some((t) => CHANGE.has(t));
+  const condition = tokens.some((t) => CONDITION.has(t));
   const extra = () => {
     var _a2;
     const rest = String(text2).replace(NO_PROBLEM, " ").split(/\s+/).filter((w) => !YES$1.has(w.toLowerCase().replace(/[.,!?;:]+$/g, ""))).join(" ").replace(/^[\s,.;:!-]+|[\s,.;:!-]+$/g, "");
     return (((_a2 = rest.match(new RegExp("\\p{L}", "gu"))) == null ? void 0 : _a2.length) ?? 0) >= 6 ? rest.slice(0, 160) : "";
   };
   if (strongNo) return { answer: "no", extra: extra() };
-  if (change && (yes || tokens2.length <= 12)) return { answer: "change", extra: extra() || String(text2).trim().slice(0, 160) };
+  if (change && (yes || tokens.length <= 12)) return { answer: "change", extra: extra() || String(text2).trim().slice(0, 160) };
   if (yes && condition) return { answer: "change", extra: extra() || String(text2).trim().slice(0, 160) };
   if (yes) return { answer: "yes", extra: extra() };
   return null;
@@ -1993,8 +1986,8 @@ const digits10 = (v) => {
   const d = String(v ?? "").replace(/\D/g, "");
   return d.length >= 10 ? d.slice(-10) : "";
 };
-const g$b = globalThis;
-const caches = g$b.__orderNumbers ?? (g$b.__orderNumbers = /* @__PURE__ */ new Map());
+const g$a = globalThis;
+const caches = g$a.__orderNumbers ?? (g$a.__orderNumbers = /* @__PURE__ */ new Map());
 const FULL_MS = 5 * 6e4;
 const MISS_MS = 2e4;
 async function load(shop) {
@@ -2135,15 +2128,15 @@ function explainShopifyError(raw) {
     return `A permission is missing for the app (${msg2.replace(/\s+/g, " ").slice(0, 160)}). Re-install the app and accept all permissions.`;
   }
   if (/throttl|429/i.test(msg2)) return "Shopify is busy right now (rate limit). Try again in a minute.";
-  const code2 = ((_a2 = msg2.match(/networkStatusCode"?\s*[:=]\s*(\d{3})/)) == null ? void 0 : _a2[1]) ?? ((_b = msg2.match(/\((\d{3}) [A-Za-z ]+\) from Shopify/)) == null ? void 0 : _b[1]);
-  if (code2 === "404") return "Shopify could not find this store. Check that the app is installed on the right store, then open ShopPilot once from Shopify Admin > Apps.";
-  if (code2 && Number(code2) >= 500) return `Shopify had a problem on its side (error ${code2}). Try again in a few minutes.`;
-  if (code2) return `Shopify answered with an error (${code2}). Open ShopPilot once from Shopify Admin > Apps and try again.`;
+  const code = ((_a2 = msg2.match(/networkStatusCode"?\s*[:=]\s*(\d{3})/)) == null ? void 0 : _a2[1]) ?? ((_b = msg2.match(/\((\d{3}) [A-Za-z ]+\) from Shopify/)) == null ? void 0 : _b[1]);
+  if (code === "404") return "Shopify could not find this store. Check that the app is installed on the right store, then open ShopPilot once from Shopify Admin > Apps.";
+  if (code && Number(code) >= 500) return `Shopify had a problem on its side (error ${code}). Try again in a few minutes.`;
+  if (code) return `Shopify answered with an error (${code}). Open ShopPilot once from Shopify Admin > Apps and try again.`;
   return msg2.replace(/\s+/g, " ").slice(0, 240) || "Shopify did not answer.";
 }
 class ShopifyError extends Error {
 }
-const sleep$2 = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep$1 = (ms) => new Promise((r) => setTimeout(r, ms));
 async function gql(shop, query, variables = {}) {
   var _a2;
   const { admin } = await unauthenticated.admin(shop);
@@ -2158,7 +2151,7 @@ async function gql(shop, query, variables = {}) {
           var _a3;
           return ((_a3 = e.extensions) == null ? void 0 : _a3.code) === "THROTTLED";
         })) {
-          await sleep$2(1e3 * (attempt + 1));
+          await sleep$1(1e3 * (attempt + 1));
           continue;
         }
         break;
@@ -2168,7 +2161,7 @@ async function gql(shop, query, variables = {}) {
       lastErr = e instanceof Response ? `HTTP ${e.status}` : String((e == null ? void 0 : e.message) ?? e);
       const retryable = e instanceof Response && (e.status === 429 || e.status >= 500);
       if (!retryable) break;
-      await sleep$2(800 * (attempt + 1));
+      await sleep$1(800 * (attempt + 1));
     }
   }
   await logEvent({ shop, source: "shopify", level: "error", event: "api_error", detail: lastErr });
@@ -2340,7 +2333,7 @@ const PRODUCT_FIELDS = `
   featuredMedia { preview { image { url } } }
   variants(first: 5) { nodes { sku title price } }
 `;
-function money$4(amount, currency) {
+function money$3(amount, currency) {
   return formatMoney(amount, currency);
 }
 function mapProduct(p) {
@@ -2361,14 +2354,14 @@ function mapProduct(p) {
       var _a3;
       return {
         title: String(v.title ?? ""),
-        price: v.price != null && ((_a3 = p.priceRangeV2) == null ? void 0 : _a3.minVariantPrice) ? money$4(v.price, p.priceRangeV2.minVariantPrice.currencyCode) : null,
+        price: v.price != null && ((_a3 = p.priceRangeV2) == null ? void 0 : _a3.minVariantPrice) ? money$3(v.price, p.priceRangeV2.minVariantPrice.currencyCode) : null,
         sku: v.sku ?? null
       };
     }),
     url: p.onlineStoreUrl ?? null,
     imageUrl: ((_f = (_e = (_d = p.featuredMedia) == null ? void 0 : _d.preview) == null ? void 0 : _e.image) == null ? void 0 : _f.url) ?? null,
-    price: min ? money$4(min.amount, min.currencyCode) : null,
-    compareAtPrice: hasCompare ? money$4(cmp.amount, cmp.currencyCode) : null,
+    price: min ? money$3(min.amount, min.currencyCode) : null,
+    compareAtPrice: hasCompare ? money$3(cmp.amount, cmp.currencyCode) : null,
     discountPercent: hasCompare ? Math.round((1 - Number(min.amount) / Number(cmp.amount)) * 100) : null,
     available,
     status: p.status,
@@ -3311,8 +3304,8 @@ async function processEvent(eventId) {
     await logEvent({ source: "whatsapp", level: "error", event: "event_failed", detail: e.message });
   }
 }
-const g$a = globalThis;
-const bridge = g$a.__waBridge ?? (g$a.__waBridge = {
+const g$9 = globalThis;
+const bridge = g$9.__waBridge ?? (g$9.__waBridge = {
   state: "stopped",
   qr: null,
   error: null,
@@ -3463,39 +3456,39 @@ async function startBridge() {
         void Promise.resolve().then(() => orderNotify_server).then((m) => m.onWhatsAppConnected()).catch(() => void 0);
       }
       if (u.connection === "close") {
-        const code2 = (_d = (_c = (_b2 = u.lastDisconnect) == null ? void 0 : _b2.error) == null ? void 0 : _c.output) == null ? void 0 : _d.statusCode;
-        await logEvent({ source: "whatsapp", event: "bridge_closed", detail: `code=${code2 ?? "?"} ${redact(String(((_f = (_e = u.lastDisconnect) == null ? void 0 : _e.error) == null ? void 0 : _f.message) ?? ""), 120)}` });
+        const code = (_d = (_c = (_b2 = u.lastDisconnect) == null ? void 0 : _b2.error) == null ? void 0 : _c.output) == null ? void 0 : _d.statusCode;
+        await logEvent({ source: "whatsapp", event: "bridge_closed", detail: `code=${code ?? "?"} ${redact(String(((_f = (_e = u.lastDisconnect) == null ? void 0 : _e.error) == null ? void 0 : _f.message) ?? ""), 120)}` });
         try {
           sock.end(void 0);
         } catch {
         }
         if (bridge.sock === sock) bridge.sock = null;
         bridge.qr = null;
-        const why = explainClose(code2, String(((_h = (_g = u.lastDisconnect) == null ? void 0 : _g.error) == null ? void 0 : _h.message) ?? ""));
-        bridge.lastClose = { at: Date.now(), code: code2, ...why };
+        const why = explainClose(code, String(((_h = (_g = u.lastDisconnect) == null ? void 0 : _g.error) == null ? void 0 : _h.message) ?? ""));
+        bridge.lastClose = { at: Date.now(), code, ...why };
         if (bridge.manualStop) {
           bridge.state = "stopped";
           return;
         }
         if (bridge.connectedAt && Date.now() - bridge.connectedAt > 6e4) bridge.retries = 0;
         bridge.connectedAt = null;
-        if (code2 === DisconnectReason.loggedOut) {
+        if (code === DisconnectReason.loggedOut) {
           rmSync(AUTH_DIR, { recursive: true, force: true });
           bridge.state = "stopped";
           bridge.number = null;
           bridge.error = "WhatsApp logged this device out (it was removed in the phone's Linked devices). Scan the QR code again.";
           await logEvent({ source: "whatsapp", event: "bridge_logged_out" });
-        } else if (code2 === DisconnectReason.connectionReplaced) {
+        } else if (code === DisconnectReason.connectionReplaced) {
           bridge.state = "error";
           bridge.error = "This WhatsApp login was opened somewhere else (another server or your PC). Close it there, then press Connect.";
           await logEvent({ source: "whatsapp", level: "error", event: "bridge_replaced", detail: bridge.error });
         } else if (!hasLogin()) {
           bridge.state = "stopped";
           bridge.error = "The QR code expired. Press Connect to get a new one.";
-        } else if (code2 === DisconnectReason.restartRequired) {
+        } else if (code === DisconnectReason.restartRequired) {
           scheduleReconnect("WhatsApp asked for a restart.", true);
         } else {
-          scheduleReconnect(`${why.title}${code2 ? ` (code ${code2})` : ""}.`);
+          scheduleReconnect(`${why.title}${code ? ` (code ${code})` : ""}.`);
           await logEvent({ source: "whatsapp", level: "error", event: "bridge_error", detail: bridge.error });
         }
       }
@@ -3957,20 +3950,20 @@ function rollingWindows(orders, n, now = /* @__PURE__ */ new Date()) {
   }
   return rows;
 }
-const num$2 = (n) => typeof n === "number" && Number.isFinite(n) ? n : null;
+const num$1 = (n) => typeof n === "number" && Number.isFinite(n) ? n : null;
 const round2 = (n) => Math.round(n * 100) / 100 + 0;
 function profitLoss(i) {
   const status = String(i.status ?? "");
   if (status === "Cancelled") return null;
-  const delivery = num$2(i.deliveryCharges);
+  const delivery = num$1(i.deliveryCharges);
   if (status === "RTO") return delivery === null ? null : round2(-delivery);
-  const amount = num$2(i.amount);
-  const landing = num$2(i.landingPrice);
+  const amount = num$1(i.amount);
+  const landing = num$1(i.landingPrice);
   if (amount === null || landing === null) return null;
   return round2(amount - landing - (delivery ?? 0));
 }
 const profitTone = (v) => {
-  const n = num$2(v);
+  const n = num$1(v);
   return n === null || n === 0 ? "" : n > 0 ? "profit" : "loss";
 };
 const SHEET_HEADERS = [
@@ -4206,8 +4199,8 @@ function appsScriptCode(token) {
     ""
   ].join("\n");
 }
-const g$9 = globalThis;
-const tasks = g$9.__tasks ?? (g$9.__tasks = /* @__PURE__ */ new Map());
+const g$8 = globalThis;
+const tasks = g$8.__tasks ?? (g$8.__tasks = /* @__PURE__ */ new Map());
 const key = (shop, id2) => `${shop}:${id2}`;
 const STALE_MS = 30 * 6e4;
 const SHOW_DONE_MS = 6e3;
@@ -4238,9 +4231,9 @@ const TAB = "Order Calling Sheet";
 const CHUNK$1 = 1e3;
 const DEBOUNCE_MS = 15e3;
 const b64url = (b) => Buffer.from(b).toString("base64url");
-const sleep$1 = (ms) => new Promise((r) => setTimeout(r, ms));
-const g$8 = globalThis;
-const mem = g$8.__gsheet ?? (g$8.__gsheet = { tokens: /* @__PURE__ */ new Map(), timers: /* @__PURE__ */ new Map(), running: /* @__PURE__ */ new Set(), again: /* @__PURE__ */ new Set() });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const g$7 = globalThis;
+const mem = g$7.__gsheet ?? (g$7.__gsheet = { tokens: /* @__PURE__ */ new Map(), timers: /* @__PURE__ */ new Map(), running: /* @__PURE__ */ new Set(), again: /* @__PURE__ */ new Set() });
 async function accessToken(email, privateKey) {
   const hit = mem.tokens.get(email);
   if (hit && hit.exp > Date.now() + 6e4) return hit.token;
@@ -4280,7 +4273,7 @@ async function api$2(token, path2, init = {}) {
     last = `${res.status}: ${((_a2 = j.error) == null ? void 0 : _a2.message) ?? "request failed"}`;
     if (res.status === 403 || res.status === 404) throw new SheetAccessError(last);
     if (res.status !== 429 && res.status < 500) break;
-    await sleep$1(1500 * (attempt + 1));
+    await sleep(1500 * (attempt + 1));
   }
   throw new Error(`Google Sheets ${last}`);
 }
@@ -4489,7 +4482,7 @@ const MIN = 6e4;
 const NEW_ORDER_MS = 60 * MIN;
 const FRESH_SHIPMENT_MS = 2 * 60 * MIN;
 const FRESH_DELIVERY_MS = 24 * 60 * MIN;
-const when$3 = (iso) => iso ? new Date(iso).getTime() : 0;
+const when$2 = (iso) => iso ? new Date(iso).getTime() : 0;
 function itemsText(o) {
   var _a2;
   const items = (((_a2 = o.lineItems) == null ? void 0 : _a2.nodes) ?? []).filter((i) => (i.currentQuantity ?? i.quantity ?? 0) > 0);
@@ -4538,7 +4531,7 @@ function buildOrderNotices(o, now = Date.now(), opts = {}) {
   const payment = pay === "COD" ? "Pay on delivery (COD)" : pay === "Prepaid" ? "Paid" : "Payment pending";
   const brand = "WERY";
   if (o.cancelledAt) {
-    if (now - when$3(o.cancelledAt) < newMs) {
+    if (now - when$2(o.cancelledAt) < newMs) {
       notices.push({
         key: "cancelled",
         kind: "cancelled",
@@ -4551,7 +4544,7 @@ function buildOrderNotices(o, now = Date.now(), opts = {}) {
     }
     return { phone, notices };
   }
-  if (when$3(o.createdAt) && now - when$3(o.createdAt) < newMs) {
+  if (when$2(o.createdAt) && now - when$2(o.createdAt) < newMs) {
     notices.push({
       key: "confirmed",
       kind: "confirmed",
@@ -4568,7 +4561,7 @@ Thank you for shopping with ${brand}! 🙏`
   const fulfillments = (o.fulfillments ?? []).filter((f) => (f == null ? void 0 : f.displayStatus) !== "CANCELED");
   for (const f of fulfillments) {
     const tracks = (f.trackingInfo ?? []).filter((t) => t == null ? void 0 : t.number);
-    const touched = Math.max(when$3(f.createdAt), when$3(f.updatedAt));
+    const touched = Math.max(when$2(f.createdAt), when$2(f.updatedAt));
     if (touched && now - touched < shipMs && f.displayStatus !== "DELIVERED" && !f.deliveredAt) {
       for (const t of tracks) {
         const link = resolveTrackingUrl({ company: t.company, number: t.number, url: t.url });
@@ -4590,7 +4583,7 @@ Thank you for shopping with ${brand}! 🙏`
       }
     }
     const delivered = f.displayStatus === "DELIVERED" || !!f.deliveredAt;
-    const fresh = f.deliveredAt ? now - when$3(f.deliveredAt) < deliveredMs : now - when$3(f.updatedAt) < shipMs;
+    const fresh = f.deliveredAt ? now - when$2(f.deliveredAt) < deliveredMs : now - when$2(f.updatedAt) < shipMs;
     if (delivered && fresh) {
       notices.push({
         key: `delivered:${((_b = tracks[0]) == null ? void 0 : _b.number) ?? f.createdAt}`,
@@ -4649,8 +4642,8 @@ async function notifyOrder(shop, node, opts = {}) {
     await logEvent({ shop, source: "bot", level: "error", event: "order_notice_error", detail: e.message }).catch(() => void 0);
   }
 }
-const g$7 = globalThis;
-const retry = g$7.__noticeRetry ?? (g$7.__noticeRetry = { timer: null, tries: /* @__PURE__ */ new Map() });
+const g$6 = globalThis;
+const retry = g$6.__noticeRetry ?? (g$6.__noticeRetry = { timer: null, tries: /* @__PURE__ */ new Map() });
 const CATCH_UP_MS = 18 * 36e5;
 async function retryFailedNotices(windowMs = CATCH_UP_MS) {
   const since = new Date(Date.now() - windowMs);
@@ -4749,11 +4742,11 @@ function imsEventFor(topic, node) {
   if ((node == null ? void 0 : node.cancelledAt) || t.startsWith("orders/cancel")) return "order.cancelled";
   return t.startsWith("orders/create") ? "order.created" : "order.updated";
 }
-const num$1 = (v) => {
+const num = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
-const money2 = (v) => Math.round((num$1(v) ?? 0) * 100) / 100;
+const money2 = (v) => Math.round((num(v) ?? 0) * 100) / 100;
 const text = (v) => String(v ?? "").trim();
 const name = (a) => text(a == null ? void 0 : a.name) || [a == null ? void 0 : a.firstName, a == null ? void 0 : a.lastName].map(text).filter(Boolean).join(" ");
 function address(a) {
@@ -4776,7 +4769,7 @@ function imsItems(node) {
       quantity: Number(i.currentQuantity ?? i.quantity ?? 0),
       price: money2((_c = (_b = i.discountedUnitPriceSet) == null ? void 0 : _b.shopMoney) == null ? void 0 : _c.amount),
       variantId: text(((_d = i.variant) == null ? void 0 : _d.legacyResourceId) ?? String(((_e = i.variant) == null ? void 0 : _e.id) ?? "").split("/").pop()),
-      gstRate: (i.taxLines ?? []).reduce((n, t) => n + (num$1(t == null ? void 0 : t.ratePercentage) ?? (num$1(t == null ? void 0 : t.rate) ?? 0) * 100), 0)
+      gstRate: (i.taxLines ?? []).reduce((n, t) => n + (num(t == null ? void 0 : t.ratePercentage) ?? (num(t == null ? void 0 : t.rate) ?? 0) * 100), 0)
     };
   });
 }
@@ -4836,8 +4829,8 @@ const BATCH = 10;
 const TICK_MS = 1e4;
 const CHANGE_DELAY_MS = 2e4;
 const TIMEOUT_MS = 15e3;
-const g$6 = globalThis;
-const worker = g$6.__imsWorker ?? (g$6.__imsWorker = { timer: null, running: false });
+const g$5 = globalThis;
+const worker = g$5.__imsWorker ?? (g$5.__imsWorker = { timer: null, running: false });
 async function getImsConfig(shop) {
   const c = await prisma.imsConfig.findUnique({ where: { shop } });
   return { enabled: !!(c == null ? void 0 : c.enabled), url: (c == null ? void 0 : c.url) ?? "", hasKey: !!(c == null ? void 0 : c.keyEnc), keyHint: (c == null ? void 0 : c.keyHint) ?? "", lastOkAt: (c == null ? void 0 : c.lastOkAt) ?? null, lastError: (c == null ? void 0 : c.lastError) ?? null };
@@ -5033,8 +5026,8 @@ function startImsWorker() {
 const PAGE$1 = 50;
 const OVERLAP_MS = 10 * 6e4;
 const INTERVAL_MS = 5 * 6e4;
-const g$5 = globalThis;
-const state$1 = g$5.__orderSync ?? (g$5.__orderSync = { running: /* @__PURE__ */ new Set(), timer: null });
+const g$4 = globalThis;
+const state = g$4.__orderSync ?? (g$4.__orderSync = { running: /* @__PURE__ */ new Set(), timer: null });
 const orderGid = (id2) => `gid://shopify/Order/${id2}`;
 async function syncOrderById(shop, gid, topic) {
   const data = await gql(shop, `query($id: ID!) { order(id: $id) { ${ORDER_SHEET_FIELDS} } }`, { id: gid });
@@ -5090,8 +5083,8 @@ async function syncOrders(shop, opts = {}) {
   return out;
 }
 async function runSync(shop, mode = "auto") {
-  if (state$1.running.has(shop)) return null;
-  state$1.running.add(shop);
+  if (state.running.has(shop)) return null;
+  state.running.add(shop);
   startTask(shop, "sync", mode === "full" ? "Reading your full order history from Shopify" : "Checking Shopify for new and changed orders");
   const started = /* @__PURE__ */ new Date();
   try {
@@ -5130,12 +5123,12 @@ async function runSync(shop, mode = "auto") {
     return null;
   } finally {
     endTask(shop, "sync");
-    state$1.running.delete(shop);
+    state.running.delete(shop);
   }
 }
 function startOrderSync() {
   var _a2, _b;
-  if (state$1.timer) return;
+  if (state.timer) return;
   startImsWorker();
   const tick = async () => {
     try {
@@ -5145,11 +5138,11 @@ function startOrderSync() {
     }
   };
   setTimeout(tick, 15e3);
-  state$1.timer = setInterval(tick, INTERVAL_MS);
-  (_b = (_a2 = state$1.timer).unref) == null ? void 0 : _b.call(_a2);
+  state.timer = setInterval(tick, INTERVAL_MS);
+  (_b = (_a2 = state.timer).unref) == null ? void 0 : _b.call(_a2);
 }
-const g$4 = globalThis;
-const list = g$4.__lastErrors ?? (g$4.__lastErrors = []);
+const g$3 = globalThis;
+const list = g$3.__lastErrors ?? (g$3.__lastErrors = []);
 function rememberError(error, url) {
   var _a2;
   let where = "";
@@ -5318,7 +5311,7 @@ const meta = () => [{
   title: "ShopPilot: chat bot, order updates and store tools for Shopify"
 }, {
   name: "description",
-  content: "Hi, I'm JAZZ. I answer your customers' order, tracking and product questions in chat 24/7. Plus order sheet, product scrapper, image editor and SEO tools in one Shopify app."
+  content: "Hi, I'm JAZZ. I answer your customers' order, tracking and product questions in chat 24/7. Plus order sheet, image editor and SEO tools in one Shopify app."
 }];
 const links$5 = () => [{
   rel: "stylesheet",
@@ -5339,7 +5332,7 @@ const links$5 = () => [{
   rel: "apple-touch-icon",
   href: "/apple-touch-icon.png"
 }];
-const loader$s = async ({
+const loader$q = async ({
   request
 }) => {
   const url = new URL(request.url);
@@ -5350,7 +5343,7 @@ const loader$s = async ({
     showForm: Boolean(login)
   };
 };
-const action$k = async ({
+const action$j = async ({
   request
 }) => {
   const errors = loginErrorMessage(await login(request));
@@ -5372,7 +5365,6 @@ const ICON = {
   lang: '<path d="M4 5h9M8.5 3v2M6 5c1 4 3 6 6 8M11 5c-1 4-3 6-6 8M13 20l4-10 4 10M14.5 17h5"/>',
   seo: '<path d="M3 17 9 11l4 4 8-9M15 6h6v6"/>',
   img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/>',
-  scrape: '<path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 12h8"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   shield: '<path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>',
@@ -5400,7 +5392,7 @@ function Ico({
     }
   });
 }
-const SKILLS = [["box", "Order status", "Instant", 98], ["truck", "Delhivery tracking", "Pre-filled link", 95], ["search", "Product search", "With photos", 92], ["lang", "Hindi & Hinglish", "Automatic", 90], ["bell", "Support alerts", "Live", 100], ["sheet", "Order sheet sync", "Google Sheets", 94], ["seo", "SEO fixer", "In bulk", 88], ["img", "Image editor", "In bulk", 86], ["scrape", "Product scrapper", "CSV + ZIP", 90]];
+const SKILLS = [["box", "Order status", "Instant", 98], ["truck", "Delhivery tracking", "Pre-filled link", 95], ["search", "Product search", "With photos", 92], ["lang", "Hindi & Hinglish", "Automatic", 90], ["bell", "Support alerts", "Live", 100], ["sheet", "Order sheet sync", "Google Sheets", 94], ["seo", "SEO fixer", "In bulk", 88], ["img", "Image editor", "In bulk", 86]];
 const TOOLS = [["chat", "Chat"], ["bag", "Shopify"], ["truck", "Delhivery"], ["sheet", "Google Sheets"]];
 const SAYS = ["Hi! 👋 I'm JAZZ.", "Order #W0000 is on the way 🚚", "Total ₹1,499 · Delhivery", "नमस्ते! मैं मदद करूँ?", "Need a person? I'll alert your team 🔔"];
 const ROLES = ["answer orders in chat.", "track parcels for customers.", "speak Hindi, English & Hinglish.", "call you when it matters."];
@@ -6310,10 +6302,10 @@ const route = UNSAFE_withComponentProps(function App2() {
 });
 const route1 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$k,
+  action: action$j,
   default: route,
   links: links$5,
-  loader: loader$s,
+  loader: loader$q,
   meta
 }, Symbol.toStringTag, { value: "Module" }));
 function assetCount() {
@@ -6350,12 +6342,6 @@ async function schemaCheck() {
         savedNumbers: true
       }
     });
-    await prisma.finderProduct.findFirst({
-      select: {
-        sku: true,
-        description: true
-      }
-    });
     return {
       ok: true
     };
@@ -6366,7 +6352,7 @@ async function schemaCheck() {
     };
   }
 }
-const loader$r = async ({
+const loader$p = async ({
   request
 }) => {
   const q = new URL(request.url).searchParams;
@@ -6402,23 +6388,23 @@ const loader$r = async ({
 };
 const route2 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  loader: loader$r
+  loader: loader$p
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$q = async ({
+const loader$o = async ({
   request
 }) => {
   await authenticate.admin(request);
   return null;
 };
-const headers$i = (headersArgs) => {
+const headers$h = (headersArgs) => {
   return boundary.headers(headersArgs);
 };
 const route3 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  headers: headers$i,
-  loader: loader$q
+  headers: headers$h,
+  loader: loader$o
 }, Symbol.toStringTag, { value: "Module" }));
-const action$j = async ({
+const action$i = async ({
   request
 }) => {
   const {
@@ -6443,9 +6429,9 @@ const action$j = async ({
 };
 const route4 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$j
+  action: action$i
 }, Symbol.toStringTag, { value: "Module" }));
-const action$i = async ({
+const action$h = async ({
   request
 }) => {
   const {
@@ -6465,7 +6451,7 @@ const action$i = async ({
 };
 const route5 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$i
+  action: action$h
 }, Symbol.toStringTag, { value: "Module" }));
 async function handleOrderWebhook(shop, topic, payload) {
   try {
@@ -6477,23 +6463,6 @@ async function handleOrderWebhook(shop, topic, payload) {
     await logEvent({ shop, source: "shopify", level: "error", event: "order_webhook_failed", detail: `${topic}: ${e.message}` });
   }
 }
-const action$h = async ({
-  request
-}) => {
-  const {
-    shop,
-    topic,
-    payload
-  } = await authenticate.webhook(request);
-  await handleOrderWebhook(shop, topic, payload);
-  return new Response(null, {
-    status: 200
-  });
-};
-const route6 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
-  __proto__: null,
-  action: action$h
-}, Symbol.toStringTag, { value: "Module" }));
 const action$g = async ({
   request
 }) => {
@@ -6507,7 +6476,7 @@ const action$g = async ({
     status: 200
   });
 };
-const route7 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route6 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action: action$g
 }, Symbol.toStringTag, { value: "Module" }));
@@ -6524,11 +6493,28 @@ const action$f = async ({
     status: 200
   });
 };
-const route8 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route7 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action: action$f
 }, Symbol.toStringTag, { value: "Module" }));
 const action$e = async ({
+  request
+}) => {
+  const {
+    shop,
+    topic,
+    payload
+  } = await authenticate.webhook(request);
+  await handleOrderWebhook(shop, topic, payload);
+  return new Response(null, {
+    status: 200
+  });
+};
+const route8 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+  __proto__: null,
+  action: action$e
+}, Symbol.toStringTag, { value: "Module" }));
+const action$d = async ({
   request
 }) => {
   const {
@@ -6542,9 +6528,9 @@ const action$e = async ({
 };
 const route9 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$e
+  action: action$d
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$p = async ({
+const loader$n = async ({
   request,
   params
 }) => {
@@ -6577,7 +6563,7 @@ const loader$p = async ({
 };
 const route10 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  loader: loader$p
+  loader: loader$n
 }, Symbol.toStringTag, { value: "Module" }));
 const BUILT_IN = ["wery.in"];
 function allowedWidgetHosts(env = process.env) {
@@ -6674,7 +6660,7 @@ const ipOf = (request) => {
   var _a2, _b;
   return ((_b = (_a2 = request.headers.get("x-forwarded-for")) == null ? void 0 : _a2.split(",")[0]) == null ? void 0 : _b.trim()) ?? "unknown";
 };
-const loader$o = async ({
+const loader$m = async ({
   request
 }) => {
   const url = new URL(request.url);
@@ -6695,7 +6681,7 @@ const loader$o = async ({
     ...res
   });
 };
-const action$d = async ({
+const action$c = async ({
   request
 }) => {
   if (request.method === "OPTIONS") {
@@ -6745,767 +6731,8 @@ const action$d = async ({
 };
 const route11 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$d,
-  loader: loader$o
-}, Symbol.toStringTag, { value: "Module" }));
-const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
-const PRODUCT_HINT = /\/(p|dp|product|products|item|pd|buy)\//i;
-const OUT_OF_STOCK = /out of stock|sold out|currently unavailable|notify me when available/i;
-const CURRENCY = { INR: "₹", USD: "$", EUR: "€", GBP: "£", AUD: "A$", CAD: "C$" };
-const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-function htmlToPlain(html) {
-  const raw = String(html ?? "");
-  if (!raw.trim()) return "";
-  const $ = cheerio.load(`<div id="r">${raw}</div>`);
-  $("script, style").remove();
-  $("br").replaceWith("\n");
-  $("p, div, li, h1, h2, h3, h4, h5, h6, tr").each((_, el) => {
-    $(el).append("\n");
-  });
-  return $("#r").text().replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 5e3);
-}
-const UNIT = /^\d+(\.\d+)?(gb|tb|mb|kb|inch|in|hz|mah|w|mp|kg|g|ml|l|cm|mm|ghz|v|gen|pcs|pack|bit)$/i;
-const NOT_MODEL = /^(hd|fhd|uhd|4k|5g|4g|3g|wifi|usb|led|lcd|oled|ssd|hdd|ram|rom|pro|max|plus|mini|ultra)$/i;
-function modelFromTitle(title, brand) {
-  const b = norm(brand);
-  const tokens2 = String(title ?? "").split(/[\s,()/|]+/).map((t) => t.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")).filter(Boolean);
-  const mixed = tokens2.filter((t) => /[A-Za-z]/.test(t) && /\d/.test(t) && t.length >= 3 && t.length <= 24 && !UNIT.test(t) && norm(t) !== b);
-  if (mixed.length) return mixed[0];
-  const words = tokens2.filter((t) => !NOT_MODEL.test(t) && norm(t) !== b && /^[A-Za-z0-9-]+$/.test(t));
-  return words.slice(0, 2).join("-");
-}
-function makeSku(brand, title, model = "") {
-  const clean = (t) => t.replace(/[^A-Za-z0-9-]+/g, "").replace(/^-+|-+$/g, "");
-  let b = clean(String(brand ?? "").trim().split(/\s+/)[0] ?? "").toUpperCase();
-  if (!b) b = clean(String(title ?? "").trim().split(/\s+/)[0] ?? "").toUpperCase();
-  const m = clean(String(model ?? "").trim().replace(/\s+/g, "-")) || clean(modelFromTitle(title, brand || b));
-  return [b || "ITEM", m].filter(Boolean).join("-");
-}
-function num(s) {
-  const m = String(s ?? "").match(/\d[\d,]*\.?\d*/);
-  return m ? Number(m[0].replace(/,/g, "")) : null;
-}
-function money$3(value, currency = "") {
-  const n = num(value);
-  if (n === null) return "";
-  const sym = CURRENCY[currency] ?? (currency ? `${currency} ` : "");
-  return `${sym}${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
-}
-function linkKey(link) {
-  try {
-    const u = new URL(link);
-    return `${u.hostname.replace(/^www\./, "")}${u.pathname.replace(/\/+$/, "")}`.toLowerCase();
-  } catch {
-    return link.toLowerCase();
-  }
-}
-function jsonLdProducts($) {
-  const found = [];
-  $('script[type="application/ld+json"]').each((_, el) => {
-    let data;
-    try {
-      data = JSON.parse($(el).text() || "");
-    } catch {
-      return;
-    }
-    const stack = [data];
-    while (stack.length) {
-      const d = stack.pop();
-      if (Array.isArray(d)) stack.push(...d);
-      else if (d && typeof d === "object") {
-        const t = Array.isArray(d["@type"]) ? d["@type"] : [d["@type"]];
-        if (t.includes("Product") || t.includes("ProductGroup")) found.push(d);
-        for (const v of Object.values(d)) if (v && typeof v === "object") stack.push(v);
-      }
-    }
-  });
-  return found;
-}
-const abs = (href, base) => {
-  try {
-    return new URL(href, base).toString();
-  } catch {
-    return "";
-  }
-};
-function listingAmazon(html, base) {
-  const $ = cheerio.load(html);
-  const out = [];
-  $('div[data-component-type="s-search-result"]').each((_, c) => {
-    const a = $(c).find("h2 a").first().length ? $(c).find("h2 a").first() : $(c).find("a.a-link-normal[href*='/dp/']").first();
-    const href = a.attr("href");
-    if (!href) return;
-    const m = href.match(/\/dp\/([A-Z0-9]{10})/);
-    const h2 = $(c).find("h2").first();
-    out.push({ title: (h2.length ? h2 : a).text().replace(/\s+/g, " ").trim(), link: m ? abs(`/dp/${m[1]}`, base) : abs(href, base) });
-  });
-  return out;
-}
-function listingGeneric(html, base) {
-  const $ = cheerio.load(html);
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const d of jsonLdProducts($)) {
-    if (d.url) {
-      const link = abs(d.url, base);
-      seen.add(link);
-      out.push({ title: d.name ?? "", link });
-    }
-  }
-  $("a[href]").each((_, el) => {
-    const link = abs($(el).attr("href") ?? "", base).split("#")[0];
-    if (!link || seen.has(link)) return;
-    let path2 = "";
-    try {
-      path2 = new URL(link).pathname;
-    } catch {
-      return;
-    }
-    if (!PRODUCT_HINT.test(path2)) return;
-    const title = $(el).attr("title") || $(el).text().replace(/\s+/g, " ").trim() || $(el).find("img").attr("alt") || "";
-    if (title.length < 8) return;
-    seen.add(link);
-    out.push({ title, link });
-  });
-  return out;
-}
-const upgradeImage = (url) => url.replace(/\._[A-Z0-9_,]+_\./, ".").replace(/\/image\/\d+\/\d+\//, "/image/832/832/");
-function strikePrice($) {
-  const sel = "del, s, strike, [class*=compare], [class*=old-price], [class*=oldprice], [class*=was-price], [class*=mrp], [class*=original-price]";
-  for (const el of $(sel).toArray()) {
-    const t = $(el).text().replace(/\s+/g, " ").trim();
-    if (num(t) !== null) return t;
-  }
-  return "";
-}
-function parseDetail(html, url) {
-  var _a2, _b;
-  const $ = cheerio.load(html);
-  const host = new URL(url).hostname;
-  const d = { title: "", brand: "", price: "", comparePrice: "", inStock: null, images: [], description: "", model: "" };
-  const ld = jsonLdProducts($);
-  if (ld.length) {
-    let p = ld[0];
-    if (p.hasVariant) p = { ...p, ...Array.isArray(p.hasVariant) ? p.hasVariant[0] : p.hasVariant };
-    d.title = p.name ?? "";
-    d.description = htmlToPlain(p.description);
-    d.model = String(((_a2 = p.model) == null ? void 0 : _a2.name) ?? p.model ?? p.mpn ?? "").trim();
-    d.brand = typeof p.brand === "object" ? ((_b = p.brand) == null ? void 0 : _b.name) ?? "" : p.brand ?? "";
-    const imgs = Array.isArray(p.image) ? p.image : p.image ? [p.image] : [];
-    d.images = imgs.map((i) => typeof i === "object" ? i == null ? void 0 : i.url : i).filter(Boolean);
-    let offers = p.offers ?? {};
-    if (Array.isArray(offers)) offers = offers[0] ?? {};
-    if (offers && typeof offers === "object") {
-      const cur = offers.priceCurrency ?? "";
-      d.price = money$3(offers.price ?? offers.lowPrice, cur);
-      const avail = String(offers.availability ?? "");
-      if (avail) d.inStock = /(InStock|LimitedAvailability|PreOrder|OnlineOnly)$/.test(avail);
-      const spec = Array.isArray(offers.priceSpecification) ? offers.priceSpecification : offers.priceSpecification ? [offers.priceSpecification] : [];
-      for (const s of spec) if (s && String(s.priceType ?? "").includes("ListPrice")) d.comparePrice = money$3(s.price, cur);
-    }
-  }
-  const og = $('meta[property="og:image"]').attr("content");
-  if (og) d.images.push(og);
-  if (!d.description) d.description = htmlToPlain($('meta[property="og:description"]').attr("content") || $('meta[name="description"]').attr("content") || "");
-  if (!d.title) d.title = $('meta[property="og:title"]').attr("content") || $("h1").first().text().replace(/\s+/g, " ").trim();
-  $("[class*=gallery] img, [class*=product-image] img, [class*=slider] img, [class*=thumb] img").each((_, el) => {
-    var _a3;
-    const e = $(el);
-    let src = e.attr("data-zoom-image") || e.attr("data-src") || e.attr("src") || "";
-    if (!src || src.startsWith("data:")) {
-      const srcset = ((_a3 = (e.attr("srcset") ?? "").split(",").pop()) == null ? void 0 : _a3.trim().split(" ")[0]) ?? "";
-      src = srcset || src;
-    }
-    if (src && !src.startsWith("data:")) d.images.push(abs(src, url));
-  });
-  if (host.includes("amazon.")) {
-    const t = $("#productTitle").text().replace(/\s+/g, " ").trim();
-    if (t) d.title = t;
-    const price = $("#corePrice_feature_div .a-price:not(.a-text-price) .a-offscreen").first().text().trim() || $(".a-price .a-offscreen").first().text().trim();
-    if (price) d.price = price;
-    const was = $("#corePrice_feature_div .a-price.a-text-price .a-offscreen").first().text().trim() || $(".basisPrice .a-offscreen").first().text().trim();
-    if (was) d.comparePrice = was;
-    const avText = $("#availability").text().replace(/\s+/g, " ").trim();
-    d.inStock = $("#add-to-cart-button, #buy-now-button").length > 0 || /in stock/i.test(avText) && !OUT_OF_STOCK.test(avText);
-    const byline = $("#bylineInfo").text().replace(/\s+/g, " ").trim();
-    if (byline) d.brand = byline.replace(/^(Visit the |Brand:\s*)|( Store)$/g, "").trim();
-    const bullets = $("#feature-bullets li, #featurebullets_feature_div li").map((_, li) => $(li).text().replace(/\s+/g, " ").trim()).get().filter(Boolean);
-    const about = $("#productDescription").text().replace(/\s+/g, " ").trim();
-    const amazonText = [bullets.map((x) => "- " + x).join("\n"), about].filter(Boolean).join("\n\n");
-    if (amazonText) d.description = amazonText.slice(0, 5e3);
-    $("tr").each((_, tr) => {
-      const k = $(tr).find("th").first().text().replace(/\s+/g, " ").trim();
-      if (!d.model && /^(item )?model( number| name)?$/i.test(k)) d.model = $(tr).find("td").first().text().replace(/\s+/g, " ").trim();
-    });
-    const hi = [...html.matchAll(/"hiRes":"(https:[^"]+)"/g)].map((m) => m[1]);
-    const large = hi.length ? hi : [...html.matchAll(/"large":"(https:[^"]+)"/g)].map((m) => m[1]);
-    const land = $("#landingImage");
-    d.images = large.length ? large : land.length ? [land.attr("data-old-hires") || land.attr("src") || ""].filter(Boolean) : d.images;
-  } else if (host.includes("flipkart.")) {
-    d.images = d.images.concat([...html.matchAll(/https:\/\/rukminim\d?\.flixcart\.com\/image\/[^"'\s\\]+/g)].map((m) => m[0]));
-  }
-  if (!d.comparePrice) d.comparePrice = strikePrice($);
-  const cp = num(d.comparePrice);
-  const pr = num(d.price);
-  if (cp !== null && pr !== null && cp <= pr) d.comparePrice = "";
-  if (d.inStock === null) d.inStock = !OUT_OF_STOCK.test($.root().text().replace(/\s+/g, " ").slice(0, 6e4));
-  const seen = /* @__PURE__ */ new Set();
-  const clean = [];
-  for (const raw of d.images) {
-    if (!raw || typeof raw !== "string") continue;
-    const u = upgradeImage(abs(raw, url));
-    const key2 = u.split("?")[0];
-    if (u && !seen.has(key2)) {
-      seen.add(key2);
-      clean.push(u);
-    }
-  }
-  d.images = clean;
-  return d;
-}
-const SITES = {
-  amazon: "https://www.amazon.in/s?k={query}&page={page}",
-  flipkart: "https://www.flipkart.com/search?q={query}&page={page}"
-};
-const STOP = /* @__PURE__ */ new Set(["the", "for", "and", "with", "of", "in", "a", "an", "to", "by", "new", "pack", "set"]);
-const tokens = (s) => new Set(norm(s).split(" ").filter((t) => t && !STOP.has(t)));
-const isModel = (t) => /\d/.test(t) && /[a-z]/.test(t) || /^\d{2,}$/.test(t);
-const modelsOf = (t) => new Set([...t].filter(isModel));
-const code = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-function buildIndex(items) {
-  const codes = /* @__PURE__ */ new Map();
-  const entries = items.map((item) => {
-    for (const c of [...item.skus, ...item.barcodes]) if (code(c).length >= 4) codes.set(code(c), item);
-    const t = tokens(`${item.title}`);
-    return { item, tokens: t, models: modelsOf(t) };
-  });
-  return { entries, codes };
-}
-function titleScore(aTitle, aModels, bTitle, bModels) {
-  if (!aTitle.size || !bTitle.size) return 0;
-  if (aModels.size && bModels.size) {
-    const shared2 = [...aModels].filter((m) => bModels.has(m)).length;
-    if (shared2 === 0) return 0;
-    if (shared2 < Math.min(aModels.size, bModels.size)) return 0;
-  }
-  const shared = [...aTitle].filter((t) => bTitle.has(t)).length;
-  const dice = 2 * shared / (aTitle.size + bTitle.size);
-  const contain = shared / Math.min(aTitle.size, bTitle.size);
-  if (dice >= 0.8) return dice;
-  if (contain >= 0.9 && shared >= 3) return contain * 0.9;
-  return 0;
-}
-function matchCatalog(idx, p) {
-  for (const c of [...p.skus ?? [], ...p.barcodes ?? []]) {
-    const hit = code(c).length >= 4 ? idx.codes.get(code(c)) : void 0;
-    if (hit) return { reason: `Same SKU/barcode (${c})`, title: hit.title };
-  }
-  const t = tokens(p.title);
-  const models = modelsOf(t);
-  let best = null;
-  for (const e of idx.entries) {
-    const score = titleScore(t, models, e.tokens, e.models);
-    if (score > 0 && (!best || score > best.score)) best = { score, item: e.item };
-  }
-  return best ? { reason: `Similar name (${Math.round(best.score * 100)}%)`, title: best.item.title } : null;
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function assertPublicUrl(raw) {
-  let u;
-  try {
-    u = new URL(raw);
-  } catch {
-    throw new Error("That website address is not valid.");
-  }
-  const h = u.hostname.toLowerCase();
-  const privateV4 = /^(10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
-  if (!/^https?:$/.test(u.protocol) || h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") || isIP(h) && (privateV4.test(h) || h === "::1" || h.startsWith("fc") || h.startsWith("fd"))) {
-    throw new Error("Only public websites can be scraped.");
-  }
-  return u;
-}
-async function getJson(url) {
-  const res = await fetch(url, { headers: { "user-agent": UA, accept: "application/json" }, signal: AbortSignal.timeout(3e4) });
-  return { status: res.status, json: await res.json().catch(() => ({})) };
-}
-async function scrapeShopify(site, category, brand, limit, ctx) {
-  const base = assertPublicUrl(site).origin;
-  let currency = "";
-  try {
-    currency = (await getJson(`${base}/meta.json`)).json.currency ?? "";
-  } catch {
-  }
-  const words = norm(category).split(" ").filter(Boolean);
-  let seen = 0;
-  let found = 0;
-  for (let page = 1; found < limit && page <= 40 && !ctx.stopped(); page++) {
-    const { status, json: json2 } = await getJson(`${base}/products.json?limit=250&page=${page}`);
-    if (status !== 200) throw new Error(`Could not read ${base}/products.json (HTTP ${status}). This does not look like a Shopify store.`);
-    const items = json2.products ?? [];
-    if (!items.length) break;
-    for (const p of items) {
-      if (found >= limit || ctx.stopped()) break;
-      const tags = Array.isArray(p.tags) ? p.tags.join(" ") : String(p.tags ?? "");
-      const blob = norm([p.title, p.vendor, p.product_type, tags].join(" "));
-      if (brand && !blob.includes(norm(brand))) continue;
-      if (words.length && !words.every((w) => blob.includes(w))) continue;
-      ctx.checked(++seen);
-      const available = (p.variants ?? []).filter((v2) => v2.available);
-      if (!available.length) continue;
-      const v = available.reduce((a, b) => Number(b.price) < Number(a.price) ? b : a);
-      const ok = await ctx.emit({
-        title: p.title,
-        brand: p.vendor ?? "",
-        price: money$3(v.price, currency),
-        comparePrice: num(v.compare_at_price) ? money$3(v.compare_at_price, currency) : "",
-        link: `${base}/products/${p.handle}`,
-        images: (p.images ?? []).map((i) => i.src),
-        skus: (p.variants ?? []).map((x) => x.sku).filter(Boolean),
-        barcodes: (p.variants ?? []).map((x) => x.barcode).filter(Boolean),
-        description: htmlToPlain(p.body_html),
-        model: (p.variants ?? []).map((x) => String(x.sku ?? "").trim()).find(Boolean) ?? ""
-      });
-      if (ok) found++;
-    }
-    ctx.log(`Scanned page ${page}: ${found} new in-stock products so far`);
-  }
-}
-async function launchBrowser() {
-  if (process.env.FINDER_NO_BROWSER === "1") return null;
-  let chromium;
-  try {
-    ({ chromium } = await import("playwright-core"));
-  } catch {
-    return null;
-  }
-  for (const channel of ["chrome", "msedge"]) {
-    try {
-      return await chromium.launch({ channel, headless: true });
-    } catch {
-    }
-  }
-  try {
-    return await chromium.launch({ headless: true });
-  } catch {
-    return null;
-  }
-}
-async function browserSource(browser) {
-  const page = await (await browser.newContext({ userAgent: UA, locale: "en-IN" })).newPage();
-  return {
-    kind: "browser",
-    async load(url, scroll) {
-      assertPublicUrl(url);
-      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 6e4 });
-      await page.waitForTimeout(scroll ? 2500 : 1500);
-      if (scroll) {
-        for (let i = 0; i < 6; i++) {
-          await page.mouse.wheel(0, 2500);
-          await page.waitForTimeout(400);
-        }
-      }
-      return { html: await page.content(), title: await page.title() };
-    },
-    close: () => browser.close().catch(() => void 0)
-  };
-}
-function httpSource() {
-  return {
-    kind: "http",
-    async load(start) {
-      var _a2, _b;
-      let url = start;
-      for (let hop = 0; hop < 5; hop++) {
-        assertPublicUrl(url);
-        const res = await fetch(url, {
-          headers: { "user-agent": UA, "accept-language": "en-IN,en;q=0.9", accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
-          redirect: "manual",
-          signal: AbortSignal.timeout(3e4)
-        });
-        const next = res.headers.get("location");
-        if (res.status >= 300 && res.status < 400 && next) {
-          url = new URL(next, url).toString();
-          continue;
-        }
-        const html = await res.text();
-        const title = ((_b = (_a2 = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)) == null ? void 0 : _a2[1]) == null ? void 0 : _b.replace(/\s+/g, " ").trim()) ?? "";
-        if (res.status === 403 || res.status === 429 || res.status === 503) return { html: "robot check", title: `HTTP ${res.status}` };
-        return { html, title };
-      }
-      throw new Error("Too many redirects.");
-    },
-    close: async () => void 0
-  };
-}
-const BLOCKED = /captcha|robot check|enter the characters|are you a human|access denied|unusual traffic/i;
-async function scrapeBrowser(searchUrl, brand, limit, pages, ctx) {
-  assertPublicUrl(searchUrl.replace("{query}", "x").replace("{page}", "1"));
-  const browser = await launchBrowser();
-  const source = browser ? await browserSource(browser) : httpSource();
-  if (source.kind === "http") ctx.log("No browser on this server, so pages are read with plain web requests. Amazon and Flipkart often block this; the Shopify store option always works.");
-  try {
-    const candidates = [];
-    const seen = /* @__PURE__ */ new Set();
-    let blocked = false;
-    for (let n = 1; n <= pages && !ctx.stopped(); n++) {
-      let url = searchUrl.replace("{page}", String(n));
-      if (n > 1 && !searchUrl.includes("{page}")) url += `${url.includes("?") ? "&" : "?"}page=${n}`;
-      ctx.log(`Loading search page ${n}`);
-      const { html, title } = await source.load(url, true);
-      if (BLOCKED.test(title + " " + html.slice(0, 3e3)) || source.kind === "http" && html.length < 5e3) {
-        blocked = true;
-        ctx.log("The website showed a robot check, so it stopped. Try again later, or use another website.");
-        break;
-      }
-      const u = new URL(url);
-      const base = `${u.protocol}//${u.host}`;
-      const items = u.host.includes("amazon.") ? listingAmazon(html, base) : listingGeneric(html, base);
-      let added = 0;
-      for (const it of items) {
-        if (seen.has(it.link) || brand && !norm(it.title).includes(norm(brand))) continue;
-        seen.add(it.link);
-        candidates.push(it);
-        added++;
-      }
-      ctx.log(`Search page ${n}: ${added} new candidates`);
-      if (added === 0 || candidates.length >= limit * 5) break;
-    }
-    if (!candidates.length) {
-      throw new Error(
-        blocked ? "The website blocked this server with a robot check. Amazon and Flipkart often block hosting servers: use the Shopify store option, or run the scrapper on a computer with Google Chrome." : source.kind === "http" ? "No products could be read without a browser. This site needs a real browser: use the Shopify store option, or run the scrapper on a computer with Google Chrome." : "No products were found on that search page."
-      );
-    }
-    let found = 0;
-    for (let i = 0; i < candidates.length && found < limit && !ctx.stopped(); i++) {
-      const c = candidates[i];
-      ctx.checked(i + 1);
-      ctx.log(`Checking ${i + 1}/${candidates.length}: ${c.title.slice(0, 60)}`);
-      let d;
-      try {
-        d = parseDetail((await source.load(c.link)).html, c.link);
-      } catch (e) {
-        ctx.log(`Skipped (page error): ${String(e.message).slice(0, 80)}`);
-        continue;
-      }
-      if (!d.inStock || !d.images.length) continue;
-      if (await ctx.emit({ title: d.title || c.title, brand: d.brand || brand, price: d.price, comparePrice: d.comparePrice, link: c.link, images: d.images, description: d.description, model: d.model })) found++;
-      await sleep(300);
-    }
-  } finally {
-    await source.close();
-  }
-}
-async function runScrape(p, ctx) {
-  const query = encodeURIComponent(`${p.brand} ${p.category}`.trim()).replace(/%20/g, "+");
-  if (p.mode === "shopify") {
-    if (!p.site) throw new Error("Enter the Shopify store URL.");
-    return scrapeShopify(p.site, p.category, p.brand, p.limit, ctx);
-  }
-  let url;
-  if (SITES[p.mode]) url = SITES[p.mode].replace("{query}", query);
-  else {
-    if (!p.site) throw new Error("Enter the website URL.");
-    url = p.site.includes("{query}") ? p.site.replace("{query}", query) : `${p.site.replace(/\/$/, "")}/search?q=${query}`;
-  }
-  return scrapeBrowser(url, p.brand, p.limit, p.pages, ctx);
-}
-const FINDER_DIR = path.resolve(process.env.FINDER_MEDIA_DIR || ".finder-media");
-const g$3 = globalThis;
-const state = g$3.__finder ?? (g$3.__finder = { active: /* @__PURE__ */ new Map() });
-async function markInterrupted(shop) {
-  const stale = await prisma.finderRun.findMany({ where: { shop, status: "running" }, select: { id: true } });
-  const dead = stale.filter((r) => !state.active.has(r.id)).map((r) => r.id);
-  if (dead.length) await prisma.finderRun.updateMany({ where: { id: { in: dead } }, data: { status: "error", error: "Interrupted: the server restarted.", finishedAt: /* @__PURE__ */ new Date() } });
-}
-const isGone = (e) => ["P2003", "P2025"].includes((e == null ? void 0 : e.code) ?? "");
-const EXT$1 = { "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "image/avif": ".avif" };
-async function fetchImage(url, referer) {
-  try {
-    const u = new URL(url);
-    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-    const res = await fetch(url, { headers: { "user-agent": "Mozilla/5.0", referer }, signal: AbortSignal.timeout(3e4) });
-    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-    if (!res.ok || !EXT$1[type]) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.length > 1500 && buf.length < 20 * 1024 * 1024 ? { buf, ext: EXT$1[type] } : null;
-  } catch {
-    return null;
-  }
-}
-async function downloadImages(urls, dir, referer) {
-  mkdirSync(dir, { recursive: true });
-  const list2 = urls.slice(0, 12);
-  const got = new Array(list2.length).fill(null);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: 6 }, async () => {
-      while (next < list2.length) {
-        const i = next++;
-        got[i] = await fetchImage(list2[i], referer);
-      }
-    })
-  );
-  const saved = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const item of got) {
-    if (!item) continue;
-    const h = createHash("sha1").update(item.buf).digest("hex");
-    if (seen.has(h)) continue;
-    seen.add(h);
-    const name2 = `${saved.length + 1}${item.ext}`;
-    writeFileSync(path.join(dir, name2), item.buf);
-    saved.push(name2);
-  }
-  return saved;
-}
-async function loadCatalog(shop, onPage) {
-  var _a2, _b, _c;
-  const out = [];
-  let after = null;
-  for (let page = 1; page <= 100; page++) {
-    const data = await gql(
-      shop,
-      `query($after: String) { products(first: 100, after: $after) {
-        nodes { id title handle vendor variants(first: 50) { nodes { sku barcode } } }
-        pageInfo { hasNextPage endCursor } } }`,
-      { after }
-    );
-    for (const p of ((_a2 = data.products) == null ? void 0 : _a2.nodes) ?? []) {
-      const v = ((_b = p.variants) == null ? void 0 : _b.nodes) ?? [];
-      out.push({ id: p.id, title: p.title, handle: p.handle, vendor: p.vendor ?? "", skus: v.map((x) => x.sku).filter(Boolean), barcodes: v.map((x) => x.barcode).filter(Boolean) });
-    }
-    onPage == null ? void 0 : onPage(out.length);
-    const info = (_c = data.products) == null ? void 0 : _c.pageInfo;
-    if (!(info == null ? void 0 : info.hasNextPage)) break;
-    after = info.endCursor;
-  }
-  return out;
-}
-async function startRun$1(shop, p) {
-  if (state.active.size > 0) throw new Error("A search is already running. Wait for it to finish or stop it.");
-  const id2 = `${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:T]/g, "").slice(0, 14)}-${randomBytes(3).toString("hex")}`;
-  await prisma.finderRun.create({
-    data: {
-      id: id2,
-      shop,
-      category: p.category,
-      brand: p.brand,
-      mode: p.mode,
-      site: p.site,
-      minPrice: p.minPrice,
-      maxPrice: p.maxPrice,
-      maxProducts: p.maxProducts,
-      maxPages: p.maxPages,
-      skipEarlier: p.skipEarlier,
-      log: JSON.stringify(["Starting…"])
-    }
-  });
-  const flag = { stop: false };
-  state.active.set(id2, flag);
-  void execute(shop, id2, p, flag).finally(() => state.active.delete(id2));
-  return id2;
-}
-function stopRun(id2) {
-  const f = state.active.get(id2);
-  if (f) f.stop = true;
-  return !!f;
-}
-async function execute(shop, id2, p, flag) {
-  const lines = ["Starting…"];
-  let checked = 0;
-  let skippedInStore = 0;
-  let skippedEarlier = 0;
-  let last = 0;
-  const flush = async (force = false) => {
-    if (!force && Date.now() - last < 1e3) return;
-    last = Date.now();
-    await prisma.finderRun.update({ where: { id: id2 }, data: { log: JSON.stringify(lines.slice(-150)), checked, skippedInStore, skippedEarlier } }).catch(() => void 0);
-  };
-  const log2 = (m) => {
-    lines.push(m);
-    void flush();
-  };
-  try {
-    log2("Reading your Shopify catalog to skip products you already have…");
-    const catalog = await loadCatalog(shop, (n) => n % 500 === 0 && log2(`Read ${n} products from your store`));
-    const index = buildIndex(catalog);
-    log2(`Your store has ${catalog.length} products. Searching now…`);
-    const earlier = /* @__PURE__ */ new Set();
-    if (p.skipEarlier) {
-      for (const r of await prisma.finderProduct.findMany({ where: { shop }, select: { linkKey: true }, take: 1e5 })) earlier.add(r.linkKey);
-    }
-    const save = async (data) => {
-      try {
-        await prisma.finderProduct.create({ data });
-        return true;
-      } catch (e) {
-        if (isGone(e)) {
-          flag.stop = true;
-          return false;
-        }
-        throw e;
-      }
-    };
-    const seenNow = /* @__PURE__ */ new Set();
-    const runDir = path.join(FINDER_DIR, id2);
-    const usedFolders = /* @__PURE__ */ new Set();
-    const emit = async (prod) => {
-      const price = num(prod.price);
-      if ((p.minPrice !== null || p.maxPrice !== null) && price === null) return false;
-      if (p.minPrice !== null && price < p.minPrice || p.maxPrice !== null && price > p.maxPrice) return false;
-      const key2 = linkKey(prod.link);
-      if (seenNow.has(key2)) return false;
-      seenNow.add(key2);
-      if (earlier.has(key2)) {
-        skippedEarlier++;
-        return false;
-      }
-      const compare = num(prod.comparePrice);
-      const discount = price && compare && compare > price ? Math.round((compare - price) / compare * 100) : 0;
-      const base = { runId: id2, shop, title: prod.title, brand: prod.brand, price: prod.price, comparePrice: discount ? prod.comparePrice : "", discount, link: prod.link, linkKey: key2 };
-      const hit = matchCatalog(index, { title: prod.title, brand: prod.brand, skus: prod.skus, barcodes: prod.barcodes });
-      if (hit) {
-        skippedInStore++;
-        log2(`Already in your store, skipped: ${prod.title.slice(0, 50)}`);
-        await save({ ...base, isNew: false, matchReason: `${hit.reason}: ${hit.title}`.slice(0, 200) });
-        return false;
-      }
-      const baseSku = makeSku(prod.brand, prod.title, prod.model);
-      let sku = baseSku;
-      for (let n = 2; usedFolders.has(sku.toLowerCase()); n++) sku = `${baseSku}-${n}`;
-      usedFolders.add(sku.toLowerCase());
-      const folder = sku;
-      log2(`New product ${sku}, downloading images: ${prod.title.slice(0, 50)}`);
-      const files = await downloadImages(prod.images, path.join(runDir, folder), prod.link);
-      if (!await save({ ...base, isNew: true, sku, description: (prod.description ?? "").slice(0, 5e3), imageCount: files.length, folder, thumb: files[0] ? `${folder}/${files[0]}` : "" })) return false;
-      return true;
-    };
-    await runScrape(
-      { mode: p.mode, site: p.site, category: p.category, brand: p.brand, limit: p.maxProducts, pages: p.maxPages },
-      { log: log2, checked: (n) => {
-        checked = n;
-        void flush();
-      }, emit, stopped: () => flag.stop }
-    );
-    const total = await prisma.finderProduct.count({ where: { runId: id2, isNew: true } });
-    log2(flag.stop ? `Stopped. ${total} new products saved.` : `Finished: ${total} new products saved, ${skippedInStore} already in your store were skipped.`);
-    await flush(true);
-    await prisma.finderRun.update({ where: { id: id2 }, data: { status: flag.stop ? "stopped" : "done", finishedAt: /* @__PURE__ */ new Date() } });
-  } catch (e) {
-    if (isGone(e)) return;
-    const msg2 = explainShopifyError(e.message);
-    lines.push(`Error: ${msg2}`);
-    await flush(true);
-    await prisma.finderRun.update({ where: { id: id2 }, data: { status: "error", error: msg2.slice(0, 300), finishedAt: /* @__PURE__ */ new Date() } }).catch(() => void 0);
-    await logEvent({ shop, source: "shopify", level: "error", event: "finder_failed", detail: msg2 });
-  }
-}
-const SAFE = /^[^\\/:*?"<>|\x00-\x1f]+$/;
-const MIME$2 = {
-  ".jpg": "image/jpeg",
-  ".png": "image/png",
-  ".webp": "image/webp",
-  ".gif": "image/gif",
-  ".avif": "image/avif"
-};
-const inside = (p) => path.resolve(p).startsWith(FINDER_DIR + path.sep);
-const csvCell = (v) => {
-  let s = String(v ?? "");
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return `"${s.replace(/"/g, '""')}"`;
-};
-const loader$n = async ({
-  request,
-  params
-}) => {
-  const url = new URL(request.url);
-  const splat = params["*"] ?? "";
-  const parts = splat.split("/").map(decodeURIComponent);
-  if (!parts.every((p) => SAFE.test(p) && p !== "." && p !== "..") || !verifyFinderSignature(parts.join("/"), url.searchParams.get("exp"), url.searchParams.get("sig"))) {
-    return new Response("Forbidden", {
-      status: 403
-    });
-  }
-  const [kind, runId, folder, name2] = parts;
-  if (kind === "file" && runId && folder && name2) {
-    const file = path.join(FINDER_DIR, runId, folder, name2);
-    const type = MIME$2[path.extname(name2).toLowerCase()];
-    if (!inside(file) || !type || !existsSync(file)) return new Response("Not found", {
-      status: 404
-    });
-    return new Response(new Uint8Array(readFileSync(file)), {
-      headers: {
-        "Content-Type": type,
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "private, max-age=3600"
-      }
-    });
-  }
-  if (kind === "zip" && runId) {
-    const run = await prisma.finderRun.findUnique({
-      where: {
-        id: runId
-      },
-      include: {
-        products: {
-          where: {
-            isNew: true
-          },
-          select: {
-            folder: true
-          }
-        }
-      }
-    });
-    if (!run) return new Response("Not found", {
-      status: 404
-    });
-    const folders = folder ? [folder] : run.products.map((p) => p.folder).filter(Boolean);
-    const files = {};
-    for (const f of folders) {
-      const dir = path.join(FINDER_DIR, runId, f);
-      if (!inside(dir) || !existsSync(dir) || !statSync(dir).isDirectory()) continue;
-      for (const n of readdirSync(dir)) files[`${f}/${n}`] = new Uint8Array(readFileSync(path.join(dir, n)));
-    }
-    if (!Object.keys(files).length) return new Response("No images", {
-      status: 404
-    });
-    return new Response(new Uint8Array(zipSync(files, {
-      level: 0
-    })), {
-      headers: {
-        "Content-Type": "application/zip",
-        "Content-Disposition": `attachment; filename="${(folder ?? runId).replace(/[^\w.\- ]+/g, "_")}.zip"`
-      }
-    });
-  }
-  if (kind === "csv" && runId) {
-    const items = await prisma.finderProduct.findMany({
-      where: {
-        runId,
-        isNew: true
-      },
-      orderBy: {
-        createdAt: "asc"
-      }
-    });
-    const head = ["Product Name", "Product Description", "Link", "SKU"];
-    const lines = [head.map(csvCell).join(",")];
-    for (const p of items) lines.push([p.title, p.description, p.link, p.sku || p.folder].map(csvCell).join(","));
-    return new Response(String.fromCharCode(65279) + lines.join("\r\n"), {
-      headers: {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="products-${runId}.csv"`
-      }
-    });
-  }
-  return new Response("Not found", {
-    status: 404
-  });
-};
-const route12 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
-  __proto__: null,
-  loader: loader$n
+  action: action$c,
+  loader: loader$m
 }, Symbol.toStringTag, { value: "Module" }));
 const DEFAULT_OPTIONS = {
   // Off by default: the AI cut-out is optional and needs a lot of memory. The person switches it on when they want it.
@@ -7718,7 +6945,7 @@ class ImagePool {
       }
       this.pump();
     });
-    proc.on("exit", (code2, signal) => {
+    proc.on("exit", (code, signal) => {
       this.workers.delete(id2);
       const task = w.busy;
       if (task) {
@@ -7732,7 +6959,7 @@ class ImagePool {
       } else if (!w.retiring && !w.ready) {
         this.crashes.push(Date.now());
         const why = errTail.trim().split("\n").filter(Boolean).slice(-3).join(" | ").slice(0, 300);
-        this.lastError = `A worker could not start (${signal ? `killed by ${signal}` : `exit code ${code2}`})${why ? `: ${why}` : signal === "SIGKILL" ? ". The server probably ran out of memory." : ". Check that the Image Editor packages are installed."}`;
+        this.lastError = `A worker could not start (${signal ? `killed by ${signal}` : `exit code ${code}`})${why ? `: ${why}` : signal === "SIGKILL" ? ". The server probably ran out of memory." : ". Check that the Image Editor packages are installed."}`;
         console.error("[image-editor]", this.lastError);
       }
       if (this.crashes.filter((t) => Date.now() - t < 2e4).length >= 4 && this.queue.length) {
@@ -8282,7 +7509,7 @@ const MIME = {
   webp: "image/webp"
 };
 const disposition = (name2) => `attachment; filename="${name2.replace(/[^\w.\- ]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name2)}`;
-const loader$m = async ({
+const loader$l = async ({
   request,
   params
 }) => {
@@ -8396,7 +7623,7 @@ const loader$m = async ({
     status: 404
   });
 };
-const action$c = async ({
+const action$b = async ({
   request,
   params
 }) => {
@@ -8516,12 +7743,12 @@ const action$c = async ({
     }, 400);
   }
 };
-const route13 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route12 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$c,
-  loader: loader$m
+  action: action$b,
+  loader: loader$l
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$l = async ({
+const loader$k = async ({
   request,
   params
 }) => {
@@ -8557,9 +7784,9 @@ const loader$l = async ({
     }
   });
 };
-const route14 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route13 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  loader: loader$l
+  loader: loader$k
 }, Symbol.toStringTag, { value: "Module" }));
 const json$1 = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -8575,7 +7802,7 @@ function keyOk(request) {
   const want = Buffer.from(expected2);
   return given.length === want.length && timingSafeEqual(given, want);
 }
-const loader$k = async ({
+const loader$j = async ({
   request
 }) => {
   if (!keyOk(request)) return json$1({
@@ -8591,7 +7818,7 @@ const loader$k = async ({
     number: s.number
   });
 };
-const action$b = async ({
+const action$a = async ({
   request
 }) => {
   var _a2, _b;
@@ -8651,10 +7878,10 @@ const action$b = async ({
     id: r.id
   });
 };
-const route15 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route14 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$b,
-  loader: loader$k
+  action: action$a,
+  loader: loader$j
 }, Symbol.toStringTag, { value: "Module" }));
 const BOM = String.fromCharCode(65279);
 const COLUMNS = [
@@ -9306,7 +8533,7 @@ const json = (body, status = 200) => Response.json(body, {
     "Cache-Control": "no-store"
   }
 });
-const loader$j = async ({
+const loader$i = async ({
   request,
   params
 }) => {
@@ -9333,7 +8560,7 @@ const loader$j = async ({
   });
 };
 const id = (v) => typeof v === "string" && /^[\w-]{8,64}$/.test(v) ? v : null;
-const action$a = async ({
+const action$9 = async ({
   request,
   params
 }) => {
@@ -9487,10 +8714,10 @@ const action$a = async ({
     }, 500);
   }
 };
-const route16 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route15 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$a,
-  loader: loader$j
+  action: action$9,
+  loader: loader$i
 }, Symbol.toStringTag, { value: "Module" }));
 function verifyMetaSignature(rawBody, header, appSecret) {
   if (!header || !appSecret || !header.startsWith("sha256=")) return false;
@@ -9503,7 +8730,7 @@ function verifyMetaSignature(rawBody, header, appSecret) {
   }
   return given.length === expected2.length && timingSafeEqual(given, expected2);
 }
-const loader$i = async ({
+const loader$h = async ({
   request
 }) => {
   const url = new URL(request.url);
@@ -9517,7 +8744,7 @@ const loader$i = async ({
     status: 403
   });
 };
-const action$9 = async ({
+const action$8 = async ({
   request
 }) => {
   var _a2, _b;
@@ -9572,10 +8799,10 @@ const action$9 = async ({
     status: 200
   });
 };
-const route17 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route16 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$9,
-  loader: loader$i
+  action: action$8,
+  loader: loader$h
 }, Symbol.toStringTag, { value: "Module" }));
 const waitingName = (c) => c.customerName || (c.channel === "web" ? `Website visitor ${c.phone.replace(/^web:/, "").slice(0, 4).toUpperCase()}` : c.phone);
 async function getWaiting(shop, take = 5) {
@@ -9593,7 +8820,7 @@ async function getWaiting(shop, take = 5) {
     at: (c.lastInboundAt ?? c.lastMessageAt).toISOString()
   }));
 }
-const orderlyStyles = "/assets/orderly-MTyAlI0x.css";
+const orderlyStyles = "/assets/orderly-DvM3C0Ll.css";
 const dashboardStyles = "/assets/dashboard-j6vCbuOj.css";
 function waitedFor(iso, now = Date.now()) {
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1e3));
@@ -9707,7 +8934,6 @@ function groups(d) {
         { to: "/app/enquiries", label: "Product Enquiries", icon: PackageSearch },
         { to: "/app/order-sheet", label: "Order Update", icon: ClipboardList },
         { to: "/app/billing-data", label: "Billing Data", icon: FileSpreadsheet },
-        { to: "/app/product-scrapper", label: "Product Scrapper", icon: ScanSearch },
         { to: "/app/image-editor", label: "Image Editor", icon: WandSparkles, also: "/app/image-" },
         { to: "/app/seo", label: "SEO", icon: SearchCheck },
         { to: "/app/quick-replies", label: "Auto Replies", icon: Zap },
@@ -9729,7 +8955,6 @@ const CRUMBS = {
   "billing-data": "Billing Data",
   enquiries: "Product Enquiries",
   "order-sheet": "Order Update",
-  "product-scrapper": "Product Scrapper",
   "image-editor": "Image Editor",
   "image-products": "Image Editor",
   "image-bulk": "Image Editor",
@@ -9853,7 +9078,7 @@ const links$4 = () => [{
   rel: "stylesheet",
   href: dashboardStyles
 }];
-const loader$h = async ({
+const loader$g = async ({
   request
 }) => {
   const {
@@ -9908,16 +9133,16 @@ const app = UNSAFE_withComponentProps(function App3() {
 const ErrorBoundary = UNSAFE_withErrorBoundaryProps(function ErrorBoundary2() {
   return boundary.error(useRouteError());
 });
-const headers$h = (headersArgs) => {
+const headers$g = (headersArgs) => {
   return boundary.headers(headersArgs);
 };
-const route18 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route17 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   ErrorBoundary,
   default: app,
-  headers: headers$h,
+  headers: headers$g,
   links: links$4,
-  loader: loader$h
+  loader: loader$g
 }, Symbol.toStringTag, { value: "Module" }));
 const DAY = 864e5;
 const pad = (n) => String(n).padStart(2, "0");
@@ -9948,7 +9173,6 @@ async function loadDashboardData(shop, range, now = Date.now()) {
     callGroups,
     syncState,
     sheet,
-    lastRun,
     settings,
     recent,
     imageItems,
@@ -10004,7 +9228,6 @@ async function loadDashboardData(shop, range, now = Date.now()) {
     prisma.orderSheet.groupBy({ by: ["callStatus"], where: { shop, status: "Unfulfilled" }, _count: { _all: true } }),
     prisma.orderSyncState.findUnique({ where: { shop } }),
     prisma.googleSheetConfig.findUnique({ where: { shop } }),
-    prisma.finderRun.findFirst({ where: { shop }, orderBy: { createdAt: "desc" }, include: { _count: { select: { products: { where: { isNew: true } } } } } }),
     prisma.botSettings.findUnique({ where: { shop } }),
     prisma.activityLog.findMany({ orderBy: { createdAt: "desc" }, take: 8 }),
     prisma.imageItem.findMany({
@@ -10207,8 +9430,7 @@ async function loadDashboardData(shop, range, now = Date.now()) {
       botEnabled: (settings == null ? void 0 : settings.enabled) ?? true,
       aiEnabled: (settings == null ? void 0 : settings.aiEnabled) ?? false,
       sync: syncState && { lastSyncAt: ((_a2 = syncState.lastSyncAt) == null ? void 0 : _a2.toISOString()) ?? null, lastError: syncState.lastError },
-      sheet: sheet && { title: sheet.spreadsheetTitle, lastPushAt: ((_b = sheet.lastPushAt) == null ? void 0 : _b.toISOString()) ?? null, rows: sheet.lastPushRows, lastError: sheet.lastError },
-      finder: lastRun && { id: lastRun.id, status: lastRun.status, category: lastRun.category, found: lastRun._count.products, skipped: lastRun.skippedInStore, at: lastRun.createdAt.toISOString() }
+      sheet: sheet && { title: sheet.spreadsheetTitle, lastPushAt: ((_b = sheet.lastPushAt) == null ? void 0 : _b.toISOString()) ?? null, rows: sheet.lastPushRows, lastError: sheet.lastError }
     },
     images: {
       done: period(img.cur.done, img.prev.done),
@@ -10340,7 +9562,7 @@ function Donut({ segments, centerLabel }) {
   ] });
 }
 const withTimeout = (p, ms, fallback) => Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
-const loader$g = async ({
+const loader$f = async ({
   request
 }) => {
   const {
@@ -10459,11 +9681,6 @@ const GUIDE = [{
   title: "Order Update",
   text: "Calling sheet for Shopify orders, synced live and mirrored to Google Sheet."
 }, {
-  to: "/app/product-scrapper",
-  icon: ScanSearch,
-  title: "Product Scrapper",
-  text: "Finds new in-stock products on other sites, skipping what you already sell."
-}, {
   to: "/app/image-editor",
   icon: WandSparkles,
   title: "Image Editor",
@@ -10480,7 +9697,7 @@ const GUIDE = [{
   text: "Switch the bot on or off, edit its messages, add optional AI."
 }];
 const app__index = UNSAFE_withComponentProps(function Dashboard() {
-  var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
+  var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j;
   const {
     data: d,
     shopify: shopify2,
@@ -10643,13 +9860,6 @@ const app__index = UNSAFE_withComponentProps(function Dashboard() {
     tone: tone2(d.pending.imageFailed > 0, d.pending.imageStopped > 0),
     nums: [[String(d.images.done.value), "photos"], [String(d.images.applied), "in store"]]
   }, {
-    to: "/app/product-scrapper",
-    icon: ScanSearch,
-    title: "Product Scrapper",
-    state: d.system.finder ? `Last run ${ago$1(d.system.finder.at)}` : "Not used yet",
-    tone: ((_g = d.system.finder) == null ? void 0 : _g.status) === "error" ? "bad" : "ok",
-    nums: [[String(((_h = d.system.finder) == null ? void 0 : _h.found) ?? 0), "new found"], [String(((_i = d.system.finder) == null ? void 0 : _i.skipped) ?? 0), "in store"]]
-  }, {
     to: "/app/integrations",
     icon: Smartphone,
     title: "IMS link",
@@ -10662,7 +9872,7 @@ const app__index = UNSAFE_withComponentProps(function Dashboard() {
     title: "Google Sheet",
     state: d.system.sheet ? d.system.sheet.lastError ? "Update failed" : `Updated ${ago$1(d.system.sheet.lastPushAt)}` : "Not connected",
     tone: d.system.sheet ? tone2(!!d.system.sheet.lastError) : "mute",
-    nums: [[String(((_j = d.system.sheet) == null ? void 0 : _j.rows) ?? 0), "rows sent"]]
+    nums: [[String(((_g = d.system.sheet) == null ? void 0 : _g.rows) ?? 0), "rows sent"]]
   }];
   return /* @__PURE__ */ jsxs(Page, {
     title: "Dashboard",
@@ -10763,10 +9973,10 @@ const app__index = UNSAFE_withComponentProps(function Dashboard() {
           size: 13
         }), " Bot ", d.system.botEnabled ? "on" : "off", d.system.aiEnabled ? " · AI on" : ""]
       }), /* @__PURE__ */ jsxs("span", {
-        className: `db-chip ${((_k = d.system.sync) == null ? void 0 : _k.lastError) ? "bad" : ((_l = d.system.sync) == null ? void 0 : _l.lastSyncAt) ? "ok" : "warn"}`,
+        className: `db-chip ${((_h = d.system.sync) == null ? void 0 : _h.lastError) ? "bad" : ((_i = d.system.sync) == null ? void 0 : _i.lastSyncAt) ? "ok" : "warn"}`,
         children: [/* @__PURE__ */ jsx(ClipboardList, {
           size: 13
-        }), " Orders synced ", ago$1(((_m = d.system.sync) == null ? void 0 : _m.lastSyncAt) ?? null)]
+        }), " Orders synced ", ago$1(((_j = d.system.sync) == null ? void 0 : _j.lastSyncAt) ?? null)]
       }), /* @__PURE__ */ jsx("span", {
         className: `db-chip ${d.system.sheet ? d.system.sheet.lastError ? "bad" : "ok" : "mute"}`,
         children: d.system.sheet ? `Google Sheet updated ${ago$1(d.system.sheet.lastPushAt)}` : "Google Sheet not connected"
@@ -11444,26 +10654,26 @@ const app__index = UNSAFE_withComponentProps(function Dashboard() {
             })
           }, p.query))
         })
-      }), /* @__PURE__ */ jsxs(Card, {
+      }), /* @__PURE__ */ jsx(Card, {
         title: "Asked for, but you don't have",
         action: /* @__PURE__ */ jsx(Link, {
-          to: "/app/product-scrapper",
-          children: "Find them"
+          to: "/app/enquiries",
+          children: "All enquiries"
         }),
-        children: [d.products.unavailable.length === 0 ? /* @__PURE__ */ jsx("p", {
+        children: d.products.unavailable.length === 0 ? /* @__PURE__ */ jsx("p", {
           className: "db-empty",
           children: "Everything customers asked for was available."
         }) : /* @__PURE__ */ jsx("ul", {
           className: "db-list",
           children: d.products.unavailable.map((p) => /* @__PURE__ */ jsx("li", {
             children: /* @__PURE__ */ jsxs(Link, {
-              to: "/app/product-scrapper",
+              to: "/app/enquiries",
               children: [/* @__PURE__ */ jsxs("span", {
                 className: "db-list-main",
                 children: [/* @__PURE__ */ jsx("b", {
                   children: p.query
                 }), /* @__PURE__ */ jsx("span", {
-                  children: "Candidate to source and add"
+                  children: "Customers asked for this"
                 })]
               }), /* @__PURE__ */ jsx("span", {
                 className: "db-list-side",
@@ -11474,12 +10684,7 @@ const app__index = UNSAFE_withComponentProps(function Dashboard() {
               })]
             })
           }, p.query))
-        }), d.system.finder && /* @__PURE__ */ jsxs("p", {
-          className: "db-note",
-          children: ["Last sourcing run: ", /* @__PURE__ */ jsx("b", {
-            children: d.system.finder.category
-          }), " · ", d.system.finder.found, " new, ", d.system.finder.skipped, " already in store (", d.system.finder.status, ", ", ago$1(d.system.finder.at), ")"]
-        })]
+        })
       })]
     }), /* @__PURE__ */ jsx(Card, {
       title: "Recent activity",
@@ -11534,12 +10739,12 @@ const app__index = UNSAFE_withComponentProps(function Dashboard() {
     })]
   });
 });
-const headers$g = (headersArgs) => boundary.headers(headersArgs);
-const route19 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$f = (headersArgs) => boundary.headers(headersArgs);
+const route18 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app__index,
-  headers: headers$g,
-  loader: loader$g
+  headers: headers$f,
+  loader: loader$f
 }, Symbol.toStringTag, { value: "Module" }));
 const BILLING_FIELDS = `
   id name createdAt email phone note
@@ -11721,7 +10926,7 @@ async function fetchBillingOrders(shop, text2, run = gql) {
   }
   return { rows, found, missing, invalid, skipped };
 }
-const action$8 = async ({
+const action$7 = async ({
   request
 }) => {
   const {
@@ -11878,12 +11083,12 @@ const app_billingData = UNSAFE_withComponentProps(function BillingData() {
     })]
   });
 });
-const headers$f = (headersArgs) => boundary.headers(headersArgs);
-const route20 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$e = (headersArgs) => boundary.headers(headersArgs);
+const route19 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$8,
+  action: action$7,
   default: app_billingData,
-  headers: headers$f
+  headers: headers$e
 }, Symbol.toStringTag, { value: "Module" }));
 function phoneNeedle(q) {
   const digits2 = String(q ?? "").replace(/\D/g, "");
@@ -11975,7 +11180,7 @@ function EmojiPicker({ onPick }) {
     ] })
   ] });
 }
-const loader$f = async ({
+const loader$e = async ({
   request
 }) => {
   const {
@@ -12094,7 +11299,7 @@ const loader$f = async ({
     }
   };
 };
-const action$7 = async ({
+const action$6 = async ({
   request
 }) => {
   const {
@@ -12827,16 +12032,16 @@ const app_conversations = UNSAFE_withComponentProps(function Conversations() {
     })
   });
 });
-const headers$e = (headersArgs) => boundary.headers(headersArgs);
-const route21 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$d = (headersArgs) => boundary.headers(headersArgs);
+const route20 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$7,
+  action: action$6,
   default: app_conversations,
-  headers: headers$e,
-  loader: loader$f
+  headers: headers$d,
+  loader: loader$e
 }, Symbol.toStringTag, { value: "Module" }));
 const PAGE_SIZE$1 = 50;
-const loader$e = async ({
+const loader$d = async ({
   request
 }) => {
   const {
@@ -12940,7 +12145,7 @@ const loader$e = async ({
     }))
   };
 };
-const when$2 = (iso) => new Date(iso).toLocaleString([], {
+const when$1 = (iso) => new Date(iso).toLocaleString([], {
   day: "numeric",
   month: "short",
   hour: "2-digit",
@@ -13075,7 +12280,7 @@ const app_enquiries = UNSAFE_withComponentProps(function Enquiries() {
                 style: {
                   whiteSpace: "nowrap"
                 },
-                children: when$2(r.at)
+                children: when$1(r.at)
               }), /* @__PURE__ */ jsx("td", {
                 children: r.name ?? "—"
               }), /* @__PURE__ */ jsx("td", {
@@ -13137,12 +12342,12 @@ const app_enquiries = UNSAFE_withComponentProps(function Enquiries() {
     })]
   });
 });
-const headers$d = (headersArgs) => boundary.headers(headersArgs);
-const route22 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$c = (headersArgs) => boundary.headers(headersArgs);
+const route21 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_enquiries,
-  headers: headers$d,
-  loader: loader$e
+  headers: headers$c,
+  loader: loader$d
 }, Symbol.toStringTag, { value: "Module" }));
 const EXT = { jpg: "jpg", jpeg: "jpg", png: "png", webp: "webp" };
 const junk = (path2) => path2.split("/").some((p) => p.startsWith(".") || p === "__MACOSX" || p.toLowerCase() === "thumbs.db" || p.toLowerCase() === "desktop.ini");
@@ -13257,7 +12462,7 @@ const links$3 = () => [{
   rel: "stylesheet",
   href: productStyles
 }];
-const loader$d = async ({
+const loader$c = async ({
   request
 }) => {
   const {
@@ -13696,13 +12901,13 @@ The old images are removed from those products and cannot be restored from this 
     })]
   });
 });
-const headers$c = (headersArgs) => boundary.headers(headersArgs);
-const route23 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$b = (headersArgs) => boundary.headers(headersArgs);
+const route22 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_imageBulk,
-  headers: headers$c,
+  headers: headers$b,
   links: links$3,
-  loader: loader$d
+  loader: loader$c
 }, Symbol.toStringTag, { value: "Module" }));
 async function loadImageEditor(shop, url, kind = "upload") {
   var _a2, _b, _c, _d;
@@ -13961,7 +13166,7 @@ const links$2 = () => [{
   rel: "stylesheet",
   href: styles$1
 }];
-const loader$c = async ({
+const loader$b = async ({
   request
 }) => {
   const {
@@ -13970,7 +13175,7 @@ const loader$c = async ({
   return loadImageEditor(session.shop, new URL(request.url));
 };
 const bytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
-const tone$2 = (s) => s === "done" ? "success" : s === "running" ? "info" : s === "error" ? "critical" : s === "stopped" ? "warning" : void 0;
+const tone$1 = (s) => s === "done" ? "success" : s === "running" ? "info" : s === "error" ? "critical" : s === "stopped" ? "warning" : void 0;
 const eta = (seconds) => seconds < 60 ? `${Math.max(1, Math.round(seconds))}s` : seconds < 3600 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
 async function api$1(path2, body, form) {
   const res = await fetch(`/api/image-editor/${path2}`, form ? {
@@ -14263,7 +13468,7 @@ const app_imageEditor = UNSAFE_withComponentProps(function ImageEditor() {
     }), sel && /* @__PURE__ */ jsxs(Card, {
       title: `${sel.name}`,
       action: /* @__PURE__ */ jsx(Badge, {
-        tone: tone$2(sel.status),
+        tone: tone$1(sel.status),
         children: sel.status
       }),
       children: [/* @__PURE__ */ jsx("div", {
@@ -14435,7 +13640,7 @@ const app_imageEditor = UNSAFE_withComponentProps(function ImageEditor() {
                 })]
               })]
             }), /* @__PURE__ */ jsx(Badge, {
-              tone: tone$2(j.status),
+              tone: tone$1(j.status),
               children: j.status
             })]
           })
@@ -14447,13 +13652,13 @@ const app_imageEditor = UNSAFE_withComponentProps(function ImageEditor() {
     })]
   });
 });
-const headers$b = (headersArgs) => boundary.headers(headersArgs);
-const route24 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$a = (headersArgs) => boundary.headers(headersArgs);
+const route23 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_imageEditor,
-  headers: headers$b,
+  headers: headers$a,
   links: links$2,
-  loader: loader$c
+  loader: loader$b
 }, Symbol.toStringTag, { value: "Module" }));
 const links$1 = () => [{
   rel: "stylesheet",
@@ -14462,7 +13667,7 @@ const links$1 = () => [{
   rel: "stylesheet",
   href: productStyles
 }];
-const loader$b = async ({
+const loader$a = async ({
   request
 }) => {
   const {
@@ -14500,7 +13705,7 @@ const loader$b = async ({
     canEdit
   };
 };
-const tone$1 = (s) => s === "done" ? "success" : s === "running" ? "info" : s === "error" ? "critical" : s === "stopped" ? "warning" : void 0;
+const tone = (s) => s === "done" ? "success" : s === "running" ? "info" : s === "error" ? "critical" : s === "stopped" ? "warning" : void 0;
 const kb = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 async function api(path2, body) {
   const res = await fetch(`/api/image-editor/${path2}`, {
@@ -14853,7 +14058,7 @@ The original of each image is saved first, so you can restore it with one click.
     }), sel && /* @__PURE__ */ jsxs(Card, {
       title: `3. Review and apply: ${sel.name}`,
       action: /* @__PURE__ */ jsx(Badge, {
-        tone: tone$1(sel.status),
+        tone: tone(sel.status),
         children: sel.status
       }),
       children: [/* @__PURE__ */ jsx("div", {
@@ -15028,7 +14233,7 @@ The original of each image is saved first, so you can restore it with one click.
                 })]
               })]
             }), /* @__PURE__ */ jsx(Badge, {
-              tone: tone$1(j.status),
+              tone: tone(j.status),
               children: j.status
             })]
           })
@@ -15062,15 +14267,15 @@ The original of each image is saved first, so you can restore it with one click.
     })]
   });
 });
-const headers$a = (headersArgs) => boundary.headers(headersArgs);
-const route25 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$9 = (headersArgs) => boundary.headers(headersArgs);
+const route24 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_imageProducts,
-  headers: headers$a,
+  headers: headers$9,
   links: links$1,
-  loader: loader$b
+  loader: loader$a
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$a = async ({
+const loader$9 = async ({
   request
 }) => {
   const {
@@ -15092,7 +14297,7 @@ const loader$a = async ({
     // IMS portal: address, whether a key is saved (never the key), and what was sent / is waiting / failed
   };
 };
-const action$6 = async ({
+const action$5 = async ({
   request
 }) => {
   const {
@@ -15537,15 +14742,15 @@ const app_integrations = UNSAFE_withComponentProps(function Integrations() {
     })]
   });
 });
-const headers$9 = (headersArgs) => boundary.headers(headersArgs);
-const route26 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$8 = (headersArgs) => boundary.headers(headersArgs);
+const route25 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$6,
+  action: action$5,
   default: app_integrations,
-  headers: headers$9,
-  loader: loader$a
+  headers: headers$8,
+  loader: loader$9
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$9 = async ({
+const loader$8 = async ({
   request
 }) => {
   await authenticate.admin(request);
@@ -15576,7 +14781,7 @@ const loader$9 = async ({
     }))
   };
 };
-const action$5 = async ({
+const action$4 = async ({
   request
 }) => {
   const {
@@ -15698,13 +14903,13 @@ const app_logs = UNSAFE_withComponentProps(function Logs() {
     })]
   });
 });
-const headers$8 = (headersArgs) => boundary.headers(headersArgs);
-const route27 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$7 = (headersArgs) => boundary.headers(headersArgs);
+const route26 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$5,
+  action: action$4,
   default: app_logs,
-  headers: headers$8,
-  loader: loader$9
+  headers: headers$7,
+  loader: loader$8
 }, Symbol.toStringTag, { value: "Module" }));
 const PAGE_SIZE = 50;
 async function loadOrderSheet(shop, url) {
@@ -16002,7 +15207,7 @@ const ROW_FIELDS = /* @__PURE__ */ new Set(["orderName", "orderDate", "customerN
 const DATE_FIELDS = /* @__PURE__ */ new Set(["callDate", "dispatchDate", "orderDate"]);
 const ITEM_COLS = /* @__PURE__ */ new Set(["orderName", "productName", "qty", "unitPrice"]);
 const NUM_FIELDS = /* @__PURE__ */ new Set(["amount", "deliveryCharges", "landingPrice", "qty"]);
-const loader$8 = async ({
+const loader$7 = async ({
   request
 }) => {
   const {
@@ -16015,7 +15220,7 @@ const loader$8 = async ({
     tasks: [getTask(session.shop, "sync"), getTask(session.shop, "sheet")].filter((t) => t !== null)
   };
 };
-const action$4 = async ({
+const action$3 = async ({
   request
 }) => {
   const {
@@ -16246,7 +15451,7 @@ const action$4 = async ({
   };
 };
 const day = (iso) => iso ? iso.slice(0, 10) : "";
-const when$1 = (iso) => iso ? new Date(iso).toLocaleString([], {
+const when = (iso) => iso ? new Date(iso).toLocaleString([], {
   day: "numeric",
   month: "short",
   hour: "2-digit",
@@ -16434,7 +15639,7 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
           }) : /* @__PURE__ */ jsx("b", {
             children: d.gsheet.title || "Google Sheet"
           }), " · ", d.gsheet.lastPushAt ? /* @__PURE__ */ jsxs(Fragment, {
-            children: ["last update ", when$1(d.gsheet.lastPushAt), ", ", d.gsheet.rows.toLocaleString(), " orders"]
+            children: ["last update ", when(d.gsheet.lastPushAt), ", ", d.gsheet.rows.toLocaleString(), " orders"]
           }) : "first load in progress…"]
         }), /* @__PURE__ */ jsx("p", {
           className: "o-muted",
@@ -16638,7 +15843,7 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
       }) : /* @__PURE__ */ jsxs(Fragment, {
         children: ["Counts cover all ", d.counts.total.toLocaleString(), " synced orders."]
       }), " ", "Each order is in one status only (Fulfilled = sent, not yet delivered).", ((_c = d.sync) == null ? void 0 : _c.lastSyncAt) && /* @__PURE__ */ jsxs(Fragment, {
-        children: [" Last sync ", when$1(d.sync.lastSyncAt), "."]
+        children: [" Last sync ", when(d.sync.lastSyncAt), "."]
       })]
     }), /* @__PURE__ */ jsxs(Card, {
       title: `Counters by ${d.kind}`,
@@ -16880,15 +16085,15 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
     })]
   });
 });
-const headers$7 = (headersArgs) => boundary.headers(headersArgs);
-const route28 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$6 = (headersArgs) => boundary.headers(headersArgs);
+const route27 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$4,
+  action: action$3,
   default: app_orderSheet,
-  headers: headers$7,
-  loader: loader$8
+  headers: headers$6,
+  loader: loader$7
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$7 = async ({
+const loader$6 = async ({
   request
 }) => {
   const {
@@ -17007,651 +16212,10 @@ const app_orders = UNSAFE_withComponentProps(function Orders() {
     })
   });
 });
-const headers$6 = (headersArgs) => boundary.headers(headersArgs);
-const route29 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const headers$5 = (headersArgs) => boundary.headers(headersArgs);
+const route28 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_orders,
-  headers: headers$6,
-  loader: loader$7
-}, Symbol.toStringTag, { value: "Module" }));
-const MODES = ["amazon", "flipkart", "shopify", "custom"];
-const MODE_LABEL = {
-  amazon: "Amazon.in",
-  flipkart: "Flipkart",
-  shopify: "Shopify store",
-  custom: "Other website"
-};
-const loader$6 = async ({
-  request
-}) => {
-  var _a2;
-  const {
-    session
-  } = await authenticate.admin(request);
-  const shop = session.shop;
-  await markInterrupted(shop);
-  const url = new URL(request.url);
-  const show = ["new", "store", "all"].includes(url.searchParams.get("show") ?? "") ? url.searchParams.get("show") : "new";
-  const runs2 = await prisma.finderRun.findMany({
-    where: {
-      shop
-    },
-    orderBy: {
-      createdAt: "desc"
-    },
-    take: 20,
-    include: {
-      _count: {
-        select: {
-          products: {
-            where: {
-              isNew: true
-            }
-          }
-        }
-      }
-    }
-  });
-  const selectedId = url.searchParams.get("run") ?? ((_a2 = runs2[0]) == null ? void 0 : _a2.id) ?? null;
-  const run = selectedId ? await prisma.finderRun.findFirst({
-    where: {
-      id: selectedId,
-      shop
-    }
-  }) : null;
-  const products = run ? await prisma.finderProduct.findMany({
-    where: {
-      runId: run.id,
-      ...show === "new" ? {
-        isNew: true
-      } : show === "store" ? {
-        isNew: false
-      } : {}
-    },
-    orderBy: {
-      createdAt: "asc"
-    },
-    take: 500
-  }) : [];
-  const counts = run ? {
-    fresh: await prisma.finderProduct.count({
-      where: {
-        runId: run.id,
-        isNew: true
-      }
-    }),
-    images: (await prisma.finderProduct.aggregate({
-      where: {
-        runId: run.id,
-        isNew: true
-      },
-      _sum: {
-        imageCount: true
-      }
-    }))._sum.imageCount ?? 0
-  } : {
-    fresh: 0,
-    images: 0
-  };
-  return {
-    show,
-    runs: runs2.map((r) => ({
-      id: r.id,
-      category: r.category,
-      brand: r.brand,
-      mode: r.mode,
-      status: r.status,
-      count: r._count.products,
-      at: r.createdAt.toISOString()
-    })),
-    run: run && {
-      id: run.id,
-      status: run.status,
-      error: run.error,
-      checked: run.checked,
-      maxProducts: run.maxProducts,
-      skippedInStore: run.skippedInStore,
-      skippedEarlier: run.skippedEarlier,
-      log: JSON.parse(run.log || "[]"),
-      category: run.category,
-      mode: run.mode,
-      zipAll: counts.fresh ? signedFinderUrl(`zip/${run.id}`) : null,
-      csv: counts.fresh ? signedFinderUrl(`csv/${run.id}`) : null
-    },
-    counts,
-    products: products.map((p) => ({
-      id: p.id,
-      title: p.title,
-      brand: p.brand,
-      sku: p.sku || p.folder,
-      price: p.price,
-      comparePrice: p.comparePrice,
-      discount: p.discount,
-      link: p.link,
-      imageCount: p.imageCount,
-      isNew: p.isNew,
-      reason: p.matchReason,
-      thumb: p.thumb && run ? signedFinderUrl(`file/${run.id}/${p.thumb}`) : null,
-      zip: p.isNew && p.folder && p.imageCount && run ? signedFinderUrl(`zip/${run.id}/${p.folder}`) : null
-    }))
-  };
-};
-const toNum = (v) => {
-  const s = String(v ?? "").trim();
-  if (!s) return null;
-  const n = Number(s);
-  return Number.isFinite(n) && n >= 0 ? n : NaN;
-};
-const action$3 = async ({
-  request
-}) => {
-  const {
-    session
-  } = await authenticate.admin(request);
-  const shop = session.shop;
-  const f = await request.formData();
-  const intent = String(f.get("intent"));
-  if (intent === "start") {
-    const category = String(f.get("category") ?? "").trim().slice(0, 100);
-    const mode = String(f.get("mode"));
-    const site = String(f.get("site") ?? "").trim().slice(0, 300);
-    const minPrice = toNum(f.get("minPrice"));
-    const maxPrice = toNum(f.get("maxPrice"));
-    if (!category) return {
-      ok: false,
-      message: "Enter a category."
-    };
-    if (!MODES.includes(mode)) return {
-      ok: false,
-      message: "Choose a website."
-    };
-    if ((mode === "shopify" || mode === "custom") && !site) return {
-      ok: false,
-      message: mode === "shopify" ? "Enter the Shopify store URL." : "Enter the website URL."
-    };
-    if (site) {
-      try {
-        assertPublicUrl(site.replace("{query}", "x"));
-      } catch (e) {
-        return {
-          ok: false,
-          message: e.message
-        };
-      }
-    }
-    if (Number.isNaN(minPrice) || Number.isNaN(maxPrice)) return {
-      ok: false,
-      message: "Prices must be numbers."
-    };
-    if (minPrice !== null && maxPrice !== null && minPrice > maxPrice) return {
-      ok: false,
-      message: "Min price must be lower than max price."
-    };
-    try {
-      const id22 = await startRun$1(shop, {
-        category,
-        brand: String(f.get("brand") ?? "").trim().slice(0, 60),
-        mode,
-        site,
-        minPrice,
-        maxPrice,
-        maxProducts: Math.min(200, Math.max(1, Math.round(Number(f.get("maxProducts")) || 30))),
-        maxPages: Math.min(10, Math.max(1, Math.round(Number(f.get("maxPages")) || 3))),
-        skipEarlier: f.get("skipEarlier") === "on"
-      });
-      return {
-        ok: true,
-        message: "Search started.",
-        runId: id22
-      };
-    } catch (e) {
-      return {
-        ok: false,
-        message: e.message
-      };
-    }
-  }
-  const id2 = String(f.get("id") ?? "");
-  const run = await prisma.finderRun.findFirst({
-    where: {
-      id: id2,
-      shop
-    },
-    select: {
-      id: true
-    }
-  });
-  if (!run) return {
-    ok: false,
-    message: "Search not found."
-  };
-  if (intent === "stop") {
-    stopRun(id2);
-    return {
-      ok: true,
-      message: "Stopping…"
-    };
-  }
-  if (intent === "delete") {
-    stopRun(id2);
-    await prisma.finderRun.delete({
-      where: {
-        id: id2
-      }
-    });
-    if (/^[\w-]+$/.test(id2)) rmSync(path.join(FINDER_DIR, id2), {
-      recursive: true,
-      force: true
-    });
-    return {
-      ok: true,
-      message: "Search deleted."
-    };
-  }
-  return {
-    ok: false,
-    message: "Unknown action."
-  };
-};
-const when = (iso) => new Date(iso).toLocaleString([], {
-  day: "numeric",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit"
-});
-const tone = (s) => s === "done" ? "success" : s === "running" ? "info" : s === "error" ? "critical" : "warning";
-const app_productScrapper = UNSAFE_withComponentProps(function ProductScrapper() {
-  var _a2, _b, _c;
-  const d = useLoaderData();
-  const result = useActionData();
-  const busy2 = useNavigation().state !== "idle";
-  const running2 = ((_a2 = d.run) == null ? void 0 : _a2.status) === "running";
-  useAutoRefresh(running2 ? 2e3 : 2e4);
-  const [mode, setMode] = useState("amazon");
-  const needsSite = mode === "shopify" || mode === "custom";
-  return /* @__PURE__ */ jsxs(Page, {
-    title: "Product Scrapper",
-    subtitle: "Find in-stock products on other websites. Products you already sell in Shopify are skipped, so you only see new ones.",
-    children: [result && "message" in result && result.message && !result.ok && /* @__PURE__ */ jsx(Banner, {
-      tone: "critical",
-      children: result.message
-    }), /* @__PURE__ */ jsxs("div", {
-      className: "d-row r-2-1",
-      children: [/* @__PURE__ */ jsx(Card, {
-        title: "Search",
-        children: /* @__PURE__ */ jsxs(Form, {
-          method: "post",
-          children: [/* @__PURE__ */ jsxs("div", {
-            className: "fp-fields",
-            children: [/* @__PURE__ */ jsxs("label", {
-              className: "o-field fp-full",
-              children: [/* @__PURE__ */ jsx("span", {
-                children: "Category"
-              }), /* @__PURE__ */ jsx("input", {
-                name: "category",
-                placeholder: "e.g. running shoes, laptop, kurta",
-                required: true,
-                style: {
-                  width: "100%"
-                }
-              })]
-            }), /* @__PURE__ */ jsxs("label", {
-              className: "o-field",
-              children: [/* @__PURE__ */ jsx("span", {
-                children: "Brand (optional)"
-              }), /* @__PURE__ */ jsx("input", {
-                name: "brand",
-                placeholder: "All brands",
-                style: {
-                  width: "100%"
-                }
-              })]
-            }), /* @__PURE__ */ jsxs("label", {
-              className: "o-field",
-              children: [/* @__PURE__ */ jsx("span", {
-                children: "Website"
-              }), /* @__PURE__ */ jsx("select", {
-                name: "mode",
-                value: mode,
-                onChange: (e) => setMode(e.target.value),
-                style: {
-                  width: "100%"
-                },
-                children: Object.entries(MODE_LABEL).map(([k, v]) => /* @__PURE__ */ jsx("option", {
-                  value: k,
-                  children: v
-                }, k))
-              })]
-            }), /* @__PURE__ */ jsxs("label", {
-              className: "o-field",
-              children: [/* @__PURE__ */ jsx("span", {
-                children: "Min price"
-              }), /* @__PURE__ */ jsx("input", {
-                name: "minPrice",
-                type: "number",
-                min: "0",
-                step: "any",
-                placeholder: "e.g. 500",
-                style: {
-                  width: "100%"
-                }
-              })]
-            }), /* @__PURE__ */ jsxs("label", {
-              className: "o-field",
-              children: [/* @__PURE__ */ jsx("span", {
-                children: "Max price"
-              }), /* @__PURE__ */ jsx("input", {
-                name: "maxPrice",
-                type: "number",
-                min: "0",
-                step: "any",
-                placeholder: "e.g. 2000",
-                style: {
-                  width: "100%"
-                }
-              })]
-            }), needsSite && /* @__PURE__ */ jsxs("label", {
-              className: "o-field fp-full",
-              children: [/* @__PURE__ */ jsx("span", {
-                children: mode === "shopify" ? "Store URL" : "Website URL (use {query} for a search URL)"
-              }), /* @__PURE__ */ jsx("input", {
-                name: "site",
-                type: "url",
-                placeholder: mode === "shopify" ? "https://store.com" : "https://site.com/search?q={query}",
-                required: true,
-                style: {
-                  width: "100%"
-                }
-              })]
-            }), /* @__PURE__ */ jsxs("label", {
-              className: "o-field",
-              children: [/* @__PURE__ */ jsx("span", {
-                children: "Max new products"
-              }), /* @__PURE__ */ jsx("input", {
-                name: "maxProducts",
-                type: "number",
-                min: "1",
-                max: "200",
-                defaultValue: 30,
-                style: {
-                  width: "100%"
-                }
-              })]
-            }), /* @__PURE__ */ jsxs("label", {
-              className: "o-field",
-              children: [/* @__PURE__ */ jsx("span", {
-                children: "Max search pages"
-              }), /* @__PURE__ */ jsx("input", {
-                name: "maxPages",
-                type: "number",
-                min: "1",
-                max: "10",
-                defaultValue: 3,
-                style: {
-                  width: "100%"
-                }
-              })]
-            }), /* @__PURE__ */ jsxs("label", {
-              className: "fp-full",
-              style: {
-                display: "block",
-                marginBottom: 12
-              },
-              children: [/* @__PURE__ */ jsx("input", {
-                type: "checkbox",
-                name: "skipEarlier"
-              }), " Also skip products found in my earlier searches"]
-            })]
-          }), /* @__PURE__ */ jsxs("button", {
-            name: "intent",
-            value: "start",
-            disabled: busy2 || running2,
-            children: [/* @__PURE__ */ jsx(Search, {
-              size: 14,
-              style: {
-                verticalAlign: -2
-              }
-            }), " ", running2 ? "A search is running…" : "Find new products"]
-          })]
-        })
-      }), /* @__PURE__ */ jsx(Card, {
-        title: "Status",
-        action: d.run ? /* @__PURE__ */ jsx(Badge, {
-          tone: tone(d.run.status),
-          children: d.run.status
-        }) : void 0,
-        children: d.run ? /* @__PURE__ */ jsxs(Fragment, {
-          children: [running2 && /* @__PURE__ */ jsx("div", {
-            style: {
-              marginBottom: 12
-            },
-            children: /* @__PURE__ */ jsx(ProgressBar, {
-              label: d.run.log.at(-1) ?? "Starting…",
-              done: d.counts.fresh > 0 ? d.counts.fresh : d.run.checked,
-              total: d.counts.fresh > 0 ? d.run.maxProducts : null,
-              detail: `${d.counts.fresh} of up to ${d.run.maxProducts} new products found · ${d.run.checked} checked · ${d.run.skippedInStore} already in your store`
-            })
-          }), /* @__PURE__ */ jsx("div", {
-            className: "fp-log",
-            "aria-live": "off",
-            children: d.run.log.slice(-14).join("\n")
-          }), d.run.error && /* @__PURE__ */ jsx(Banner, {
-            tone: "critical",
-            children: d.run.error
-          }), running2 && /* @__PURE__ */ jsxs(Form, {
-            method: "post",
-            style: {
-              marginTop: 10
-            },
-            children: [/* @__PURE__ */ jsx("input", {
-              type: "hidden",
-              name: "id",
-              value: d.run.id
-            }), /* @__PURE__ */ jsxs("button", {
-              name: "intent",
-              value: "stop",
-              className: "danger",
-              disabled: busy2,
-              children: [/* @__PURE__ */ jsx(Square, {
-                size: 13,
-                style: {
-                  verticalAlign: -2
-                }
-              }), " Stop"]
-            })]
-          })]
-        }) : /* @__PURE__ */ jsx("p", {
-          className: "d-empty",
-          children: "Waiting for a search."
-        })
-      })]
-    }), d.run && /* @__PURE__ */ jsxs("div", {
-      className: "d-kpis",
-      style: {
-        gridTemplateColumns: "repeat(4, minmax(0, 1fr))"
-      },
-      children: [/* @__PURE__ */ jsxs("div", {
-        className: "d-kpi",
-        children: [/* @__PURE__ */ jsx("div", {
-          className: "d-kpi-label",
-          children: "Products checked"
-        }), /* @__PURE__ */ jsx("div", {
-          className: "d-kpi-value",
-          children: d.run.checked
-        })]
-      }), /* @__PURE__ */ jsxs("div", {
-        className: "d-kpi",
-        children: [/* @__PURE__ */ jsx("div", {
-          className: "d-kpi-label",
-          children: "New products"
-        }), /* @__PURE__ */ jsx("div", {
-          className: "d-kpi-value",
-          children: d.counts.fresh
-        })]
-      }), /* @__PURE__ */ jsxs("div", {
-        className: "d-kpi",
-        children: [/* @__PURE__ */ jsx("div", {
-          className: "d-kpi-label",
-          children: "Already in your store"
-        }), /* @__PURE__ */ jsx("div", {
-          className: "d-kpi-value",
-          children: d.run.skippedInStore
-        })]
-      }), /* @__PURE__ */ jsxs("div", {
-        className: "d-kpi",
-        children: [/* @__PURE__ */ jsx("div", {
-          className: "d-kpi-label",
-          children: "Images saved"
-        }), /* @__PURE__ */ jsx("div", {
-          className: "d-kpi-value",
-          children: d.counts.images
-        })]
-      })]
-    }), /* @__PURE__ */ jsx(Card, {
-      title: `Results${d.run ? ` · ${d.run.category}` : ""}`,
-      action: /* @__PURE__ */ jsxs("div", {
-        className: "o-row",
-        children: [/* @__PURE__ */ jsx("div", {
-          className: "d-range",
-          role: "group",
-          "aria-label": "Show",
-          children: [["new", "New"], ["store", "Already in store"], ["all", "All"]].map(([k, label2]) => /* @__PURE__ */ jsx(Link, {
-            to: `?${new URLSearchParams({
-              ...d.run ? {
-                run: d.run.id
-              } : {},
-              show: k
-            })}`,
-            className: d.show === k ? "on" : "",
-            preventScrollReset: true,
-            children: label2
-          }, k))
-        }), ((_b = d.run) == null ? void 0 : _b.zipAll) && /* @__PURE__ */ jsxs("a", {
-          className: "fp-btn",
-          href: d.run.zipAll,
-          children: [/* @__PURE__ */ jsx(Download, {
-            size: 13,
-            style: {
-              verticalAlign: -2
-            }
-          }), " All images (ZIP)"]
-        }), ((_c = d.run) == null ? void 0 : _c.csv) && /* @__PURE__ */ jsx("a", {
-          className: "fp-btn ghost",
-          href: d.run.csv,
-          children: "CSV (name, description, link, SKU)"
-        })]
-      }),
-      children: d.products.length === 0 ? /* @__PURE__ */ jsx("p", {
-        className: "d-empty",
-        children: running2 ? "Searching… new products appear here as they are found." : d.show === "new" ? "No new products yet. Enter a category and press Find new products." : "Nothing to show."
-      }) : /* @__PURE__ */ jsx("div", {
-        className: "fp-rows",
-        children: d.products.map((p) => /* @__PURE__ */ jsxs("div", {
-          className: "fp-row",
-          children: [p.thumb ? /* @__PURE__ */ jsx("img", {
-            src: p.thumb,
-            alt: "",
-            className: "fp-thumb",
-            loading: "lazy"
-          }) : /* @__PURE__ */ jsx("div", {
-            className: "fp-thumb fp-nothumb"
-          }), /* @__PURE__ */ jsxs("div", {
-            className: "fp-main",
-            children: [/* @__PURE__ */ jsx("a", {
-              href: p.link,
-              target: "_blank",
-              rel: "noreferrer noopener",
-              className: "fp-title",
-              children: p.title
-            }), /* @__PURE__ */ jsxs("div", {
-              className: "fp-meta",
-              children: [p.brand && /* @__PURE__ */ jsx("span", {
-                children: p.brand
-              }), p.isNew && p.sku && /* @__PURE__ */ jsxs("span", {
-                title: "Image folder name in the ZIP",
-                children: ["SKU ", p.sku]
-              }), /* @__PURE__ */ jsx("b", {
-                children: p.price || "—"
-              }), p.comparePrice && /* @__PURE__ */ jsx("s", {
-                children: p.comparePrice
-              }), p.discount > 0 && /* @__PURE__ */ jsxs(Badge, {
-                tone: "success",
-                children: [p.discount, "% off"]
-              }), p.isNew ? /* @__PURE__ */ jsx(Badge, {
-                tone: "info",
-                children: "New"
-              }) : /* @__PURE__ */ jsx(Badge, {
-                tone: "warning",
-                children: "Already in store"
-              })]
-            }), p.reason && /* @__PURE__ */ jsx("div", {
-              className: "o-muted",
-              children: p.reason
-            })]
-          }), /* @__PURE__ */ jsxs("div", {
-            className: "fp-side",
-            children: [p.imageCount > 0 && /* @__PURE__ */ jsxs("span", {
-              className: "o-muted",
-              children: [p.imageCount, " images"]
-            }), p.zip && /* @__PURE__ */ jsx("a", {
-              href: p.zip,
-              children: "ZIP"
-            })]
-          })]
-        }, p.id))
-      })
-    }), /* @__PURE__ */ jsx(Card, {
-      title: "Previous searches",
-      children: d.runs.length === 0 ? /* @__PURE__ */ jsx("p", {
-        className: "d-empty",
-        children: "None yet."
-      }) : /* @__PURE__ */ jsx("ul", {
-        className: "d-feed",
-        children: d.runs.map((r) => /* @__PURE__ */ jsxs("li", {
-          children: [/* @__PURE__ */ jsxs(Link, {
-            className: "d-link",
-            to: `?run=${r.id}`,
-            children: [/* @__PURE__ */ jsxs("span", {
-              className: "d-feed-main",
-              children: [/* @__PURE__ */ jsxs("b", {
-                children: [r.category, r.brand ? ` · ${r.brand}` : ""]
-              }), /* @__PURE__ */ jsxs("span", {
-                children: [MODE_LABEL[r.mode] ?? r.mode, " · ", r.count, " new · ", when(r.at)]
-              })]
-            }), /* @__PURE__ */ jsx(Badge, {
-              tone: tone(r.status),
-              children: r.status
-            })]
-          }), /* @__PURE__ */ jsxs(Form, {
-            method: "post",
-            onSubmit: (e) => {
-              if (!window.confirm("Delete this search and its saved images?")) e.preventDefault();
-            },
-            children: [/* @__PURE__ */ jsx("input", {
-              type: "hidden",
-              name: "id",
-              value: r.id
-            }), /* @__PURE__ */ jsx("button", {
-              name: "intent",
-              value: "delete",
-              className: "o-icon",
-              "aria-label": "Delete search",
-              title: "Delete",
-              children: /* @__PURE__ */ jsx(Trash2, {
-                size: 14
-              })
-            })]
-          })]
-        }, r.id))
-      })
-    })]
-  });
-});
-const headers$5 = (headersArgs) => boundary.headers(headersArgs);
-const route30 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
-  __proto__: null,
-  action: action$3,
-  default: app_productScrapper,
   headers: headers$5,
   loader: loader$6
 }, Symbol.toStringTag, { value: "Module" }));
@@ -17776,7 +16340,7 @@ const app_products = UNSAFE_withComponentProps(function Products() {
   });
 });
 const headers$4 = (headersArgs) => boundary.headers(headersArgs);
-const route31 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route29 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_products,
   headers: headers$4,
@@ -18087,7 +16651,7 @@ const app_quickReplies = UNSAFE_withComponentProps(function QuickReplies() {
   });
 });
 const headers$3 = (headersArgs) => boundary.headers(headersArgs);
-const route32 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route30 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action: action$2,
   default: app_quickReplies,
@@ -19482,7 +18046,7 @@ const app_seo = UNSAFE_withComponentProps(function Seo() {
   });
 });
 const headers$2 = (headersArgs) => boundary.headers(headersArgs);
-const route33 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route31 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_seo,
   headers: headers$2,
@@ -19903,7 +18467,7 @@ const app_settings = UNSAFE_withComponentProps(function Settings() {
   });
 });
 const headers$1 = (headersArgs) => boundary.headers(headersArgs);
-const route34 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route32 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action: action$1,
   default: app_settings,
@@ -19920,7 +18484,7 @@ const loader$1 = async ({
     waiting: await getWaiting(session.shop)
   };
 };
-const route35 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route33 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   loader: loader$1
 }, Symbol.toStringTag, { value: "Module" }));
@@ -20223,14 +18787,14 @@ const app_whatsappWeb = UNSAFE_withComponentProps(function WhatsAppWeb() {
   });
 });
 const headers = (headersArgs) => boundary.headers(headersArgs);
-const route36 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route34 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action,
   default: app_whatsappWeb,
   headers,
   loader
 }, Symbol.toStringTag, { value: "Module" }));
-const serverManifest = { "entry": { "module": "/assets/entry.client-B2DhYD8P.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [] }, "routes": { "root": { "id": "root", "parentId": void 0, "path": "", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/root-Bbx3Gsj_.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/_index/route": { "id": "routes/_index/route", "parentId": "root", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/route-CoDyHqU4.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/health": { "id": "routes/health", "parentId": "root", "path": "health", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/health-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/auth.$": { "id": "routes/auth.$", "parentId": "root", "path": "auth/*", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/auth._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.scopes_update": { "id": "routes/webhooks.app.scopes_update", "parentId": "root", "path": "webhooks/app/scopes_update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.scopes_update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.uninstalled": { "id": "routes/webhooks.app.uninstalled", "parentId": "root", "path": "webhooks/app/uninstalled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.uninstalled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.cancelled": { "id": "routes/webhooks.orders.cancelled", "parentId": "root", "path": "webhooks/orders/cancelled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.cancelled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.create": { "id": "routes/webhooks.orders.create", "parentId": "root", "path": "webhooks/orders/create", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.create-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.updated": { "id": "routes/webhooks.orders.updated", "parentId": "root", "path": "webhooks/orders/updated", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.updated-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.products.update": { "id": "routes/webhooks.products.update", "parentId": "root", "path": "webhooks/products/update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.products.update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.avatar.$id": { "id": "routes/api.avatar.$id", "parentId": "root", "path": "api/avatar/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.avatar._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.chat": { "id": "routes/api.chat", "parentId": "root", "path": "api/chat", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.chat-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.finder.$": { "id": "routes/api.finder.$", "parentId": "root", "path": "api/finder/*", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.finder._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.image-editor.$": { "id": "routes/api.image-editor.$", "parentId": "root", "path": "api/image-editor/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.image-editor._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.media.$id": { "id": "routes/api.media.$id", "parentId": "root", "path": "api/media/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.media._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.send": { "id": "routes/api.send", "parentId": "root", "path": "api/send", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.send-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.seo.$": { "id": "routes/api.seo.$", "parentId": "root", "path": "api/seo/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.seo._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.webhooks.whatsapp": { "id": "routes/api.webhooks.whatsapp", "parentId": "root", "path": "api/webhooks/whatsapp", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.webhooks.whatsapp-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app": { "id": "routes/app", "parentId": "root", "path": "app", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": true, "module": "/assets/app-BIK5KG_Y.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/x-CUdg-5nA.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/scan-search-BdiaXDva.js", "/assets/sparkles-DEkIhHE9.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app._index": { "id": "routes/app._index", "parentId": "routes/app", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app._index-hPCaU389.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/scan-search-BdiaXDva.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/circle-check-CdACTwfw.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.billing-data": { "id": "routes/app.billing-data", "parentId": "routes/app", "path": "billing-data", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.billing-data-BEtpZT9w.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.conversations": { "id": "routes/app.conversations", "parentId": "routes/app", "path": "conversations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.conversations-DFKp-DzS.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.enquiries": { "id": "routes/app.enquiries", "parentId": "routes/app", "path": "enquiries", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.enquiries-D5k6QdFp.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-bulk": { "id": "routes/app.image-bulk", "parentId": "routes/app", "path": "image-bulk", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-bulk-Biz3GsgO.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/image-editor-Dkh2175b.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-editor": { "id": "routes/app.image-editor", "parentId": "routes/app", "path": "image-editor", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-editor-CjF825C8.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-CsZ56ZpF.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/trash-K8o4AfSx.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-products": { "id": "routes/app.image-products", "parentId": "routes/app", "path": "image-products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-products-_2IXCMrd.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-CsZ56ZpF.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/search-DVQHDemA.js", "/assets/x-CUdg-5nA.js", "/assets/trash-K8o4AfSx.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/undo-2-oelYNy1y.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.integrations": { "id": "routes/app.integrations", "parentId": "routes/app", "path": "integrations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.integrations-lbf5E_tw.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.logs": { "id": "routes/app.logs", "parentId": "routes/app", "path": "logs", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.logs-Bda31WVv.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.order-sheet": { "id": "routes/app.order-sheet", "parentId": "routes/app", "path": "order-sheet", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.order-sheet-BNqi1UMe.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/x-CUdg-5nA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.orders": { "id": "routes/app.orders", "parentId": "routes/app", "path": "orders", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.orders-0hVLtLmc.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.product-scrapper": { "id": "routes/app.product-scrapper", "parentId": "routes/app", "path": "product-scrapper", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.product-scrapper-BD7D6zZZ.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/search-DVQHDemA.js", "/assets/trash-K8o4AfSx.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.products": { "id": "routes/app.products", "parentId": "routes/app", "path": "products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.products-vrOF8-7e.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.quick-replies": { "id": "routes/app.quick-replies", "parentId": "routes/app", "path": "quick-replies", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.quick-replies-DKKEx323.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.seo": { "id": "routes/app.seo", "parentId": "routes/app", "path": "seo", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.seo-Ca1Df0JO.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/scan-search-BdiaXDva.js", "/assets/circle-check-CdACTwfw.js", "/assets/search-DVQHDemA.js", "/assets/x-CUdg-5nA.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/chevron-down-DXhzW4VA.js", "/assets/download-B5lLFQ81.js", "/assets/undo-2-oelYNy1y.js", "/assets/rotate-ccw-BprJTMCp.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.settings": { "id": "routes/app.settings", "parentId": "routes/app", "path": "settings", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.settings-D6bag5FY.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.waiting": { "id": "routes/app.waiting", "parentId": "routes/app", "path": "waiting", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/app.waiting-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.whatsapp-web": { "id": "routes/app.whatsapp-web", "parentId": "routes/app", "path": "whatsapp-web", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.whatsapp-web-6X5SYdWT.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 } }, "url": "/assets/manifest-6f02c2f3.js", "version": "6f02c2f3", "sri": void 0 };
+const serverManifest = { "entry": { "module": "/assets/entry.client-B2DhYD8P.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [] }, "routes": { "root": { "id": "root", "parentId": void 0, "path": "", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/root-Bbx3Gsj_.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/_index/route": { "id": "routes/_index/route", "parentId": "root", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/route-DVOni--r.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/health": { "id": "routes/health", "parentId": "root", "path": "health", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/health-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/auth.$": { "id": "routes/auth.$", "parentId": "root", "path": "auth/*", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/auth._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.scopes_update": { "id": "routes/webhooks.app.scopes_update", "parentId": "root", "path": "webhooks/app/scopes_update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.scopes_update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.uninstalled": { "id": "routes/webhooks.app.uninstalled", "parentId": "root", "path": "webhooks/app/uninstalled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.uninstalled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.cancelled": { "id": "routes/webhooks.orders.cancelled", "parentId": "root", "path": "webhooks/orders/cancelled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.cancelled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.create": { "id": "routes/webhooks.orders.create", "parentId": "root", "path": "webhooks/orders/create", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.create-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.updated": { "id": "routes/webhooks.orders.updated", "parentId": "root", "path": "webhooks/orders/updated", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.updated-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.products.update": { "id": "routes/webhooks.products.update", "parentId": "root", "path": "webhooks/products/update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.products.update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.avatar.$id": { "id": "routes/api.avatar.$id", "parentId": "root", "path": "api/avatar/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.avatar._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.chat": { "id": "routes/api.chat", "parentId": "root", "path": "api/chat", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.chat-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.image-editor.$": { "id": "routes/api.image-editor.$", "parentId": "root", "path": "api/image-editor/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.image-editor._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.media.$id": { "id": "routes/api.media.$id", "parentId": "root", "path": "api/media/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.media._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.send": { "id": "routes/api.send", "parentId": "root", "path": "api/send", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.send-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.seo.$": { "id": "routes/api.seo.$", "parentId": "root", "path": "api/seo/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.seo._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.webhooks.whatsapp": { "id": "routes/api.webhooks.whatsapp", "parentId": "root", "path": "api/webhooks/whatsapp", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.webhooks.whatsapp-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app": { "id": "routes/app", "parentId": "root", "path": "app", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": true, "module": "/assets/app-kDLBk2XL.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/x-CUdg-5nA.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/sparkles-DEkIhHE9.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app._index": { "id": "routes/app._index", "parentId": "routes/app", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app._index-DhwOwwuI.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/circle-check-CdACTwfw.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.billing-data": { "id": "routes/app.billing-data", "parentId": "routes/app", "path": "billing-data", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.billing-data-BEtpZT9w.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.conversations": { "id": "routes/app.conversations", "parentId": "routes/app", "path": "conversations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.conversations-DFKp-DzS.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.enquiries": { "id": "routes/app.enquiries", "parentId": "routes/app", "path": "enquiries", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.enquiries-D5k6QdFp.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-bulk": { "id": "routes/app.image-bulk", "parentId": "routes/app", "path": "image-bulk", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-bulk-Biz3GsgO.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/image-editor-Dkh2175b.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-editor": { "id": "routes/app.image-editor", "parentId": "routes/app", "path": "image-editor", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-editor-DBmIUyk-.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-products": { "id": "routes/app.image-products", "parentId": "routes/app", "path": "image-products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-products-CPdL2U14.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.integrations": { "id": "routes/app.integrations", "parentId": "routes/app", "path": "integrations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.integrations-lbf5E_tw.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.logs": { "id": "routes/app.logs", "parentId": "routes/app", "path": "logs", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.logs-Bda31WVv.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.order-sheet": { "id": "routes/app.order-sheet", "parentId": "routes/app", "path": "order-sheet", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.order-sheet-BNqi1UMe.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/x-CUdg-5nA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.orders": { "id": "routes/app.orders", "parentId": "routes/app", "path": "orders", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.orders-0hVLtLmc.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.products": { "id": "routes/app.products", "parentId": "routes/app", "path": "products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.products-vrOF8-7e.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.quick-replies": { "id": "routes/app.quick-replies", "parentId": "routes/app", "path": "quick-replies", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.quick-replies-DKKEx323.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.seo": { "id": "routes/app.seo", "parentId": "routes/app", "path": "seo", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.seo-DBQrE-8C.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/circle-check-CdACTwfw.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js", "/assets/download-B5lLFQ81.js", "/assets/rotate-ccw-BprJTMCp.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.settings": { "id": "routes/app.settings", "parentId": "routes/app", "path": "settings", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.settings-D6bag5FY.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.waiting": { "id": "routes/app.waiting", "parentId": "routes/app", "path": "waiting", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/app.waiting-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.whatsapp-web": { "id": "routes/app.whatsapp-web", "parentId": "routes/app", "path": "whatsapp-web", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.whatsapp-web-6X5SYdWT.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 } }, "url": "/assets/manifest-eb06b80d.js", "version": "eb06b80d", "sri": void 0 };
 const assetsBuildDirectory = "build/client";
 const basename = "/";
 const future = { "unstable_optimizeDeps": false, "v8_passThroughRequests": false, "v8_trailingSlashAwareDataRequests": false, "unstable_previewServerPrerendering": false, "v8_middleware": false, "v8_splitRouteModules": false, "v8_viteEnvironmentApi": false };
@@ -20337,21 +18901,13 @@ const routes = {
     caseSensitive: void 0,
     module: route11
   },
-  "routes/api.finder.$": {
-    id: "routes/api.finder.$",
-    parentId: "root",
-    path: "api/finder/*",
-    index: void 0,
-    caseSensitive: void 0,
-    module: route12
-  },
   "routes/api.image-editor.$": {
     id: "routes/api.image-editor.$",
     parentId: "root",
     path: "api/image-editor/*",
     index: void 0,
     caseSensitive: void 0,
-    module: route13
+    module: route12
   },
   "routes/api.media.$id": {
     id: "routes/api.media.$id",
@@ -20359,7 +18915,7 @@ const routes = {
     path: "api/media/:id",
     index: void 0,
     caseSensitive: void 0,
-    module: route14
+    module: route13
   },
   "routes/api.send": {
     id: "routes/api.send",
@@ -20367,7 +18923,7 @@ const routes = {
     path: "api/send",
     index: void 0,
     caseSensitive: void 0,
-    module: route15
+    module: route14
   },
   "routes/api.seo.$": {
     id: "routes/api.seo.$",
@@ -20375,7 +18931,7 @@ const routes = {
     path: "api/seo/*",
     index: void 0,
     caseSensitive: void 0,
-    module: route16
+    module: route15
   },
   "routes/api.webhooks.whatsapp": {
     id: "routes/api.webhooks.whatsapp",
@@ -20383,7 +18939,7 @@ const routes = {
     path: "api/webhooks/whatsapp",
     index: void 0,
     caseSensitive: void 0,
-    module: route17
+    module: route16
   },
   "routes/app": {
     id: "routes/app",
@@ -20391,7 +18947,7 @@ const routes = {
     path: "app",
     index: void 0,
     caseSensitive: void 0,
-    module: route18
+    module: route17
   },
   "routes/app._index": {
     id: "routes/app._index",
@@ -20399,7 +18955,7 @@ const routes = {
     path: void 0,
     index: true,
     caseSensitive: void 0,
-    module: route19
+    module: route18
   },
   "routes/app.billing-data": {
     id: "routes/app.billing-data",
@@ -20407,7 +18963,7 @@ const routes = {
     path: "billing-data",
     index: void 0,
     caseSensitive: void 0,
-    module: route20
+    module: route19
   },
   "routes/app.conversations": {
     id: "routes/app.conversations",
@@ -20415,7 +18971,7 @@ const routes = {
     path: "conversations",
     index: void 0,
     caseSensitive: void 0,
-    module: route21
+    module: route20
   },
   "routes/app.enquiries": {
     id: "routes/app.enquiries",
@@ -20423,7 +18979,7 @@ const routes = {
     path: "enquiries",
     index: void 0,
     caseSensitive: void 0,
-    module: route22
+    module: route21
   },
   "routes/app.image-bulk": {
     id: "routes/app.image-bulk",
@@ -20431,7 +18987,7 @@ const routes = {
     path: "image-bulk",
     index: void 0,
     caseSensitive: void 0,
-    module: route23
+    module: route22
   },
   "routes/app.image-editor": {
     id: "routes/app.image-editor",
@@ -20439,7 +18995,7 @@ const routes = {
     path: "image-editor",
     index: void 0,
     caseSensitive: void 0,
-    module: route24
+    module: route23
   },
   "routes/app.image-products": {
     id: "routes/app.image-products",
@@ -20447,7 +19003,7 @@ const routes = {
     path: "image-products",
     index: void 0,
     caseSensitive: void 0,
-    module: route25
+    module: route24
   },
   "routes/app.integrations": {
     id: "routes/app.integrations",
@@ -20455,7 +19011,7 @@ const routes = {
     path: "integrations",
     index: void 0,
     caseSensitive: void 0,
-    module: route26
+    module: route25
   },
   "routes/app.logs": {
     id: "routes/app.logs",
@@ -20463,7 +19019,7 @@ const routes = {
     path: "logs",
     index: void 0,
     caseSensitive: void 0,
-    module: route27
+    module: route26
   },
   "routes/app.order-sheet": {
     id: "routes/app.order-sheet",
@@ -20471,7 +19027,7 @@ const routes = {
     path: "order-sheet",
     index: void 0,
     caseSensitive: void 0,
-    module: route28
+    module: route27
   },
   "routes/app.orders": {
     id: "routes/app.orders",
@@ -20479,15 +19035,7 @@ const routes = {
     path: "orders",
     index: void 0,
     caseSensitive: void 0,
-    module: route29
-  },
-  "routes/app.product-scrapper": {
-    id: "routes/app.product-scrapper",
-    parentId: "routes/app",
-    path: "product-scrapper",
-    index: void 0,
-    caseSensitive: void 0,
-    module: route30
+    module: route28
   },
   "routes/app.products": {
     id: "routes/app.products",
@@ -20495,7 +19043,7 @@ const routes = {
     path: "products",
     index: void 0,
     caseSensitive: void 0,
-    module: route31
+    module: route29
   },
   "routes/app.quick-replies": {
     id: "routes/app.quick-replies",
@@ -20503,7 +19051,7 @@ const routes = {
     path: "quick-replies",
     index: void 0,
     caseSensitive: void 0,
-    module: route32
+    module: route30
   },
   "routes/app.seo": {
     id: "routes/app.seo",
@@ -20511,7 +19059,7 @@ const routes = {
     path: "seo",
     index: void 0,
     caseSensitive: void 0,
-    module: route33
+    module: route31
   },
   "routes/app.settings": {
     id: "routes/app.settings",
@@ -20519,7 +19067,7 @@ const routes = {
     path: "settings",
     index: void 0,
     caseSensitive: void 0,
-    module: route34
+    module: route32
   },
   "routes/app.waiting": {
     id: "routes/app.waiting",
@@ -20527,7 +19075,7 @@ const routes = {
     path: "waiting",
     index: void 0,
     caseSensitive: void 0,
-    module: route35
+    module: route33
   },
   "routes/app.whatsapp-web": {
     id: "routes/app.whatsapp-web",
@@ -20535,7 +19083,7 @@ const routes = {
     path: "whatsapp-web",
     index: void 0,
     caseSensitive: void 0,
-    module: route36
+    module: route34
   }
 };
 const allowedActionOrigins = false;

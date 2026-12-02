@@ -47,7 +47,6 @@ if (env.DATA_DIR) {
   env.DATABASE_URL ||= `file:${path.join(d, "shoppilot.sqlite").replaceAll("\\", "/")}`;
   env.WHATSAPP_AUTH_DIR ||= path.join(d, "wa-auth");
   env.WHATSAPP_MEDIA_DIR ||= path.join(d, "wa-media");
-  env.FINDER_MEDIA_DIR ||= path.join(d, "finder-media");
   env.IMAGE_EDITOR_DIR ||= path.join(d, "image-editor");
   console.log(`[start] DATA_DIR is ${d}`);
 }

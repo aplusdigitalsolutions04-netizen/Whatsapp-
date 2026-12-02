@@ -10,7 +10,7 @@ import pageStyles from "./jazz.css?url";
 
 export const meta: MetaFunction = () => [
   { title: "ShopPilot: chat bot, order updates and store tools for Shopify" },
-  { name: "description", content: "Hi, I'm JAZZ. I answer your customers' order, tracking and product questions in chat 24/7. Plus order sheet, product scrapper, image editor and SEO tools in one Shopify app." },
+  { name: "description", content: "Hi, I'm JAZZ. I answer your customers' order, tracking and product questions in chat 24/7. Plus order sheet, image editor and SEO tools in one Shopify app." },
 ];
 
 // The tab icon is the ShopPilot / JAZZ logo (SVG for modern browsers, PNG and ICO as fallbacks).
@@ -55,7 +55,6 @@ const ICON: Record<string, string> = {
   lang: '<path d="M4 5h9M8.5 3v2M6 5c1 4 3 6 6 8M11 5c-1 4-3 6-6 8M13 20l4-10 4 10M14.5 17h5"/>',
   seo: '<path d="M3 17 9 11l4 4 8-9M15 6h6v6"/>',
   img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/>',
-  scrape: '<path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 12h8"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   shield: '<path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>',
@@ -81,7 +80,6 @@ const SKILLS: [string, string, string, number][] = [
   ["sheet", "Order sheet sync", "Google Sheets", 94],
   ["seo", "SEO fixer", "In bulk", 88],
   ["img", "Image editor", "In bulk", 86],
-  ["scrape", "Product scrapper", "CSV + ZIP", 90],
 ];
 
 const TOOLS: [string, string][] = [

@@ -79,14 +79,6 @@ export function signedAvatarUrl(conversationId: string): string {
 
 export const verifyAvatarSignature = (id: string, exp: string | null, sig: string | null) => verifyMediaSignature(`av-${id}`, exp, sig);
 
-/** Signed link for Product Scrapper files (photos, ZIP, CSV). `path` is e.g. "file/<run>/<folder>/1.jpg". */
-export function signedFinderUrl(path: string): string {
-  const exp = (Math.floor(Date.now() / 3_600_000) + 2) * 3_600;
-  return `/api/finder/${path.split("/").map(encodeURIComponent).join("/")}?exp=${exp}&sig=${sign(`finder:${path}`, exp)}`;
-}
-
-export const verifyFinderSignature = (path: string, exp: string | null, sig: string | null) => verifyMediaSignature(`finder:${path}`, exp, sig);
-
 /** Signed link for the SEO CSV download. `path` is "export/<scope>/<shop>": the shop is part of what is signed, so it cannot be swapped. */
 export function signedSeoUrl(path: string): string {
   const exp = (Math.floor(Date.now() / 3_600_000) + 2) * 3_600;
