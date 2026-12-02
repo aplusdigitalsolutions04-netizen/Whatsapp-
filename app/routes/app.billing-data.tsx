@@ -36,6 +36,12 @@ function download(rows: BillingRow[]) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/** Column widths in px. The table is as wide as their sum; the page scrolls sideways when the screen is narrower. */
+const COL_WIDTH: Record<string, number> = {
+  orderId: 90, status: 110, orderDate: 110, customerName: 170, phone: 120, email: 220, address: 340, hasGst: 80, gstNumber: 160, companyName: 170,
+  itemName: 380, quantity: 80, price: 110, gstPercent: 70, gstAmount: 100, totalAmount: 120,
+};
+
 export default function BillingData() {
   const data = useActionData<typeof action>();
   const nav = useNavigation();
@@ -95,21 +101,30 @@ export default function BillingData() {
               }
             >
               <div className="o-scroll">
-                <table>
+                {/* Fixed column widths, one line per row: long text (address, item name) is cut with … and shows in full on hover. Scroll sideways to see all columns. */}
+                <table className="bd-table">
+                  <colgroup>{BILLING_COLUMNS.map((c) => <col key={c.key} style={{ width: COL_WIDTH[c.key] }} />)}</colgroup>
                   <thead>
                     <tr>{BILLING_COLUMNS.map((c) => <th key={c.key}>{c.label}</th>)}</tr>
                   </thead>
                   <tbody>
                     {r.rows.map((row, i) => (
                       <tr key={`${row.orderId}-${i}`}>
-                        {BILLING_COLUMNS.map((c) => <td key={c.key}>{String(row[c.key] ?? "") || "—"}</td>)}
+                        {BILLING_COLUMNS.map((c) => {
+                          const text = String(row[c.key] ?? "");
+                          return (
+                            <td key={c.key} title={text || undefined}>
+                              {c.key === "status" ? <span className={`bd-status st-${row.status}`}>{row.status}</span> : text || "—"}
+                            </td>
+                          );
+                        })}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
               <p className="o-muted" style={{ marginTop: 10 }}>
-                One row per item. An order with 3 items gives 3 rows with the same order details. <b>Total Amount</b> is the whole order&apos;s total (items, tax and shipping) and repeats on each row of that order, so do not add that column up. <b>Has GST</b> is the customer&apos;s Yes / No answer; the GST number is fetched from the checkout&apos;s GST field, the order note or the company line of the address.
+                One row per item. An order with 3 items gives 3 rows with the same order details. <b>Total Amount</b> is the whole order&apos;s total (items, tax and shipping) and repeats on each row of that order, so do not add that column up. <b>Status</b> shows whether the order is Cancelled, RTO, Delivered, Fulfilled (sent, not yet delivered) or Unfulfilled. <b>Has GST</b> is the customer&apos;s Yes / No answer; the GST number is fetched from the checkout&apos;s GST field, the order note or the company line of the address.
               </p>
             </Card>
           )}

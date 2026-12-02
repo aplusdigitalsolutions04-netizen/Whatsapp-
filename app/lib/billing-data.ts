@@ -1,9 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Billing Data: the details an accountant needs for an invoice, taken from Shopify orders. Pure functions (no Shopify, no database),
 // so the page can build the CSV in the browser and the tests can check every rule.
+import { computeStatus } from "./order-map.ts";
 
 export const BILLING_FIELDS = `
-  id name createdAt email phone note
+  id name createdAt cancelledAt email phone note tags
+  displayFinancialStatus displayFulfillmentStatus returnStatus
+  fulfillments(first: 10) { displayStatus deliveredAt }
   currentTotalPriceSet { shopMoney { amount currencyCode } }
   customAttributes { key value }
   customer { firstName lastName }
@@ -22,6 +25,8 @@ export const MAX_BILLING_ORDERS = 100;
 /** One row of the sheet = one item of an order (an order with 3 items gives 3 rows that repeat the order details). */
 export type BillingRow = {
   orderId: string;
+  /** Cancelled | RTO | Delivered | Fulfilled (sent, not yet delivered) | Unfulfilled: the same status as the Order Update sheet. */
+  status: string;
   orderDate: string;
   customerName: string;
   phone: string;
@@ -41,6 +46,7 @@ export type BillingRow = {
 
 export const BILLING_COLUMNS: { key: keyof BillingRow; label: string }[] = [
   { key: "orderId", label: "Order ID" },
+  { key: "status", label: "Status" },
   { key: "orderDate", label: "Order Date" },
   { key: "customerName", label: "Customer Full Name" },
   { key: "phone", label: "Phone No" },
@@ -156,6 +162,7 @@ export function orderToRows(o: any): BillingRow[] {
   const gst = extractGst(o);
   const base = {
     orderId: String(o?.name ?? ""),
+    status: computeStatus(o ?? {}).status,
     orderDate: billingDate(o?.createdAt),
     customerName,
     phone,

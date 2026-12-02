@@ -414,6 +414,17 @@ mark.wa-hit { background: #ffe9a8; color: inherit; border-radius: 3px; padding: 
 
 .d-feed li form { margin: 0; }
 
+/* Billing Data: fixed column widths, one line per row (long text is cut with ... and shown in full on hover), scroll sideways */
+.orderly table.bd-table { table-layout: fixed; width: max-content; min-width: 100%; border-collapse: collapse; }
+.orderly table.bd-table th, .orderly table.bd-table td { padding: 9px 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.orderly table.bd-table td { font-size: 13px; border-bottom: 1px solid var(--line); }
+.bd-status { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.3; border: 1px solid transparent; }
+.bd-status.st-Cancelled { background: #f7d9d5; color: #9a2417; border-color: #ecb4ac; }
+.bd-status.st-RTO { background: #eadcee; color: #6b3a80; border-color: #d3b9dc; }
+.bd-status.st-Delivered { background: #dcecf5; color: #1f5f86; border-color: #b6d3e5; }
+.bd-status.st-Fulfilled { background: #e4f2e1; color: #2f6b2a; border-color: #c3dfbe; }
+.bd-status.st-Unfulfilled { background: #fdeed6; color: #8a5a10; border-color: #f0d6a3; }
+
 /* Order Update: counters by period */
 .os-scroll { overflow-x: auto; }
 .orderly table.os-periods { width: 100%; border-collapse: collapse; }
