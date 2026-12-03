@@ -181,6 +181,9 @@ async function migrateThenServe(prismaCli) {
     migrated = runCapture(prismaCli, ["migrate", "deploy"]);
     if (!migrated.ok) {
       console.error(`[start] database migration failed (attempt ${attempt}/3)`);
+      // Prisma's update program cannot even be started here (no permission / killed by the host): trying again only wastes time
+      // while the page is blank. The app applies the plain updates itself, right below.
+      if (/EACCES|ENOEXEC|stopped by the server/i.test(migrated.text)) break;
       if (attempt < 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);
     }
   }
