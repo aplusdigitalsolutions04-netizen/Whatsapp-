@@ -250,6 +250,13 @@ model OrderSheet {
   landingPrice      Float?
   // The order's items as JSON [{name, quantity, unitPrice, sku}], written by the Shopify sync. null = not read yet (a full sync fills it); "[]" = no items.
   items             String?
+  // Delhivery (B2C) freight from its charges estimator, see lib/delhivery.server.ts. forward = the shipment to the customer (with the COD fee for a COD order
+  // that was not returned); rto = the return trip of a returned order. null = not fetched yet. freightAt = last try, freightNote = why it failed (or the zone etc.).
+  freightForward    Float?
+  freightRto        Float?
+  freightWeightG    Int?
+  freightAt         DateTime?
+  freightNote       String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

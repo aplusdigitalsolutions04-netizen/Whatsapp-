@@ -11,6 +11,7 @@ import { notifyOrder } from "./order-notify.server";
 import { backfillSheetFromConfirmations } from "./order-confirm.server";
 import { endTask, startTask, updateTask } from "./progress.server";
 import { enqueueImsPush, startImsWorker } from "./ims-push.server";
+import { startDelhiveryWorker } from "./delhivery.server";
 import { imsEventFor } from "./ims-push";
 
 const PAGE = 50;
@@ -140,6 +141,7 @@ export async function runSync(shop: string, mode: "auto" | "full" = "auto"): Pro
 export function startOrderSync() {
   if (state.timer) return;
   startImsWorker(); // sends the outbox to the IMS portal in the background
+  startDelhiveryWorker(); // fetches Delhivery freight for dispatched orders (only when DELHIVERY_API_TOKEN is set)
   const tick = async () => {
     try {
       const shop = await resolveShop();

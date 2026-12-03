@@ -20,7 +20,7 @@ test("Order Update page: one row per item, order-level cells on the first row on
   const { React, renderToString, createStaticHandler, createStaticRouter, StaticRouterProvider }: any = await loadApp("/tests/helpers/shim.ts");
   const mod: any = await loadApp("/app/routes/app.order-sheet.tsx");
   const { loadOrderSheet }: any = await loadApp("/app/lib/order-sheet-data.server.ts");
-  const handler = createStaticHandler([{ path: "/", Component: mod.default, loader: async () => ({ ...(await loadOrderSheet(SHOP, new URL("http://localhost/app/order-sheet"))), script: "", tasks: [] }) }]);
+  const handler = createStaticHandler([{ path: "/", Component: mod.default, loader: async () => ({ ...(await loadOrderSheet(SHOP, new URL("http://localhost/app/order-sheet"))), delhivery: { configured: false, missing: ["DELHIVERY_API_TOKEN", "DELHIVERY_ORIGIN_PIN"], pending: 0, mode: "S", rtoMode: "sum", defaultWeightG: 500 }, script: "", tasks: [] }) }]);
   const ctx: any = await handler.query(new Request("http://localhost/"));
   const html: string = renderToString(React.createElement(StaticRouterProvider, { router: createStaticRouter(handler.dataRoutes, ctx), context: ctx }));
 
@@ -32,4 +32,29 @@ test("Order Update page: one row per item, order-level cells on the first row on
   assert.ok(html.includes("pl-profit") && html.includes("pl-loss"), "profit cell green, RTO loss cell red");
   assert.ok(html.includes(">+2,298<") && html.includes(">-80<"), "signed profit / loss: 11398-9000-100 and the RTO delivery charge");
   assert.ok(html.includes("c-Fulfilled"), "the counters table has a Fulfilled column");
+});
+
+test("Order Update page: the Delivery Charges card and the freight columns", async () => {
+  const now = new Date();
+  await prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: "dc1", orderName: "#DC1", orderDate: now, status: "Delivered", trackingNo: "AWB1", amount: 1000, freightForward: 60 } });
+  await prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: "dc2", orderName: "#DC2", orderDate: now, status: "RTO", trackingNo: "AWB2", amount: 900, freightForward: 55, freightRto: 55 } });
+  await prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: "dc3", orderName: "#DC3", orderDate: now, status: "Fulfilled", trackingNo: "AWB3", amount: 800 } });
+
+  const { React, renderToString, createStaticHandler, createStaticRouter, StaticRouterProvider }: any = await loadApp("/tests/helpers/shim.ts");
+  const mod: any = await loadApp("/app/routes/app.order-sheet.tsx");
+  const { loadOrderSheet }: any = await loadApp("/app/lib/order-sheet-data.server.ts");
+  const render = async (delhivery: any) => {
+    const handler = createStaticHandler([{ path: "/", Component: mod.default, loader: async () => ({ ...(await loadOrderSheet(SHOP, new URL("http://localhost/app/order-sheet?q=DC"))), delhivery, script: "", tasks: [] }) }]);
+    const ctx: any = await handler.query(new Request("http://localhost/"));
+    return renderToString(React.createElement(StaticRouterProvider, { router: createStaticRouter(handler.dataRoutes, ctx), context: ctx })).replace(/<!-- -->/g, "");
+  };
+  const off = await render({ configured: false, missing: ["DELHIVERY_API_TOKEN", "DELHIVERY_ORIGIN_PIN"], pending: 0, mode: "S", rtoMode: "sum", defaultWeightG: 500 });
+  for (const t of ["Delivery Charges", "Total delivery charges", "Forward (to the customer)", "RTO (return trip)", "Average per order", ">Freight (Delhivery)<", ">RTO Charges<", "Delhivery not set up", "DELHIVERY_API_TOKEN, DELHIVERY_ORIGIN_PIN"]) assert.ok(off.includes(t), t);
+  assert.ok(off.includes("₹170"), "total = 60 (delivered) + 55 + 55 (the returned order costs forward + return)");
+  assert.ok(off.includes("₹115"), "forward = 60 + 55");
+  assert.ok(off.includes("₹55"), "RTO = 55");
+  assert.ok(off.includes("1 without one yet"), "the order that has no Delhivery charge yet is counted as missing");
+  assert.ok(off.includes("dc-delhivery"), "the Delivery Charges cell of a Delhivery number is marked");
+  const on = await render({ configured: true, missing: [], pending: 4, mode: "S", rtoMode: "sum", defaultWeightG: 500 });
+  assert.ok(on.includes("Delhivery connected") && on.includes("Fetch Delhivery charges (4 waiting)") && on.includes("Recalculate all"));
 });

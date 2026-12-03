@@ -60,7 +60,7 @@ test("Order Update page data: Landing Price and Profit / Loss per order; Shopify
 });
 
 test("Google Sheet: Landing Price and Profit / Loss are columns 28 and 29, and the Profit / Loss cell is coloured green / red", () => {
-  assert.deepEqual(SHEET_HEADERS.slice(26), ["Delivery Charges", "Landing Price", "Profit / Loss", "Unit Price", "Item No."]);
+  assert.deepEqual(SHEET_HEADERS.slice(26), ["Delivery Charges", "Landing Price", "Profit / Loss", "Unit Price", "Item No.", "Freight (Delhivery)", "RTO Charges"]);
   const base = {
     callDate: null, employeeName: null, orderName: "#1", orderDate: null, customerName: null, productName: null, qty: 1, amount: 3000, paymentType: null,
     primaryMobile: null, altMobile: null, altMobileShopify: null, fullAddress: null, landmark: null, city: null, state: null, pinCode: null,
@@ -109,7 +109,7 @@ test("item rows: one sheet row per item; order-level cells on the first row only
   };
   assert.equal(sheetRowCount(base), 2);
   const [a, b] = sheetRows(base);
-  assert.equal(a.length, 31);
+  assert.equal(a.length, 33);
   assert.deepEqual([a[2], a[5], a[6], a[29], a[30]], ["#W1", "HP LaserJet 1008w", 1, 10999, 1], "first item: order id, item name, qty, unit price, item no. 1");
   assert.deepEqual([b[2], b[5], b[6], b[29], b[30]], ["#W1", "USB Cable (2 m)", 2, 199.5, 2], "second item row repeats the order id");
   assert.equal(a[7], 11398, "the order amount is on the first row");

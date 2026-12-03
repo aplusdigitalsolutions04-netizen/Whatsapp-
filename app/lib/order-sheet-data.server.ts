@@ -3,8 +3,45 @@ import { parseItems, SHEET_STATUSES, type SheetStatus } from "./order-map.ts";
 import { addPeriod, bucketOrders, dayParam, earliestStart, parseDay, PERIOD_COUNT, PERIOD_KINDS, type PeriodKind } from "./order-periods.ts";
 import { statusCounts } from "./order-store.server.ts";
 import { profitLoss } from "./profit.ts";
+import { deliveryCharge, type RtoMode } from "./delhivery.ts";
 
 const PAGE_SIZE = 50;
+const rtoMode = (): RtoMode => ((process.env.DELHIVERY_RTO_MODE ?? "sum").trim().toLowerCase() === "replace" ? "replace" : "sum");
+const charge = (r: { status: string; deliveryCharges: number | null; shippingCharge: number | null; freightForward: number | null; freightRto: number | null }) => deliveryCharge(r, rtoMode());
+
+/**
+ * The "Delivery Charges" card: what delivery costs for the orders the page is showing (the same filter: status, search, dates), all pages.
+ * Only dispatched orders (with an AWB) that are not cancelled have a delivery cost; `missing` are those without a number yet.
+ */
+export async function deliverySummary(where: Record<string, unknown>) {
+  const rows = await prisma.orderSheet.findMany({
+    where: { ...where, isManual: false },
+    select: { status: true, deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, trackingNo: true, awb: true },
+    take: 50_000,
+  });
+  const mode = rtoMode();
+  const out = { total: 0, forward: 0, rto: 0, typed: 0, orders: 0, withCharge: 0, missing: 0, rtoOrders: 0 };
+  for (const r of rows) {
+    if (r.status === "Cancelled" || !(r.trackingNo || r.awb)) continue;
+    out.orders++;
+    const c = deliveryCharge(r, mode);
+    if (c.value === null) {
+      out.missing++;
+      continue;
+    }
+    out.withCharge++;
+    out.total += c.value;
+    if (c.source === "manual") out.typed += c.value;
+    else if (r.status === "RTO") {
+      out.rtoOrders++;
+      const rto = r.freightRto ?? 0;
+      out.rto += mode === "replace" ? c.value : rto;
+      out.forward += mode === "replace" ? 0 : c.value - rto;
+    } else out.forward += c.value;
+  }
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return { ...out, total: r2(out.total), forward: r2(out.forward), rto: r2(out.rto), typed: r2(out.typed), average: out.withCharge ? r2(out.total / out.withCharge) : 0 };
+}
 
 /** Everything the Order Update page needs: rows, counters, the counters by period, filters. */
 export async function loadOrderSheet(shop: string, url: URL) {
@@ -23,7 +60,7 @@ export async function loadOrderSheet(shop: string, url: URL) {
   }
   const where = status ? { ...base, status } : base;
 
-  const [rows, listed, counts, sync, everything, gs, windowOrders] = await Promise.all([
+  const [rows, listed, counts, sync, everything, gs, windowOrders, delivery] = await Promise.all([
     prisma.orderSheet.findMany({ where, orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }], take: PAGE_SIZE, skip: (page - 1) * PAGE_SIZE }),
     prisma.orderSheet.count({ where }),
     statusCounts(base),
@@ -31,6 +68,7 @@ export async function loadOrderSheet(shop: string, url: URL) {
     prisma.orderSheet.count({ where: { shop } }),
     prisma.googleSheetConfig.findUnique({ where: { shop } }),
     prisma.orderSheet.findMany({ where: { shop, orderDate: { gte: earliestStart(kind) } }, select: { orderDate: true, status: true }, take: 100_000 }),
+    deliverySummary(where),
   ]);
 
   const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -40,7 +78,7 @@ export async function loadOrderSheet(shop: string, url: URL) {
       key: r.key, label: r.label, current: r.current, total: r.total, Delivered: r.Delivered, Unfulfilled: r.Unfulfilled, Fulfilled: r.Fulfilled,
       Cancelled: r.Cancelled, RTO: r.RTO, from: dayParam(r.start), to: dayParam(addPeriod(r.end, "day", -1)),
     })),
-    q, status, page, listed, pages: Math.max(1, Math.ceil(listed / PAGE_SIZE)), counts, everything,
+    q, status, page, listed, pages: Math.max(1, Math.ceil(listed / PAGE_SIZE)), counts, everything, delivery,
     gsheet: gs && {
       mode: gs.mode, id: gs.spreadsheetId, url: gs.scriptUrl, title: gs.spreadsheetTitle, email: gs.saEmail, enabled: gs.enabled,
       lastPushAt: iso(gs.lastPushAt), rows: gs.lastPushRows, lastError: gs.lastError,
@@ -56,10 +94,14 @@ export async function loadOrderSheet(shop: string, url: URL) {
         altMobile: r.altMobile ?? r.altMobileShopify, fullAddress: r.fullAddress, landmark: r.landmark, city: r.city, state: r.state, pinCode: r.pinCode,
         addressConfirmed: r.addressConfirmed, codConfirmed: r.codConfirmed, deliveryAvailable: r.deliveryAvailable, customerWants: r.customerWants,
         callStatus: r.callStatus, finalDecision: r.finalDecision, remarks: r.isManual ? r.status : r.remarks, employeeRemark: r.employeeRemark,
-        dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify), awb: r.awb ?? r.trackingNo, deliveryCharges: r.deliveryCharges ?? r.shippingCharge,
+        dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify), awb: r.awb ?? r.trackingNo,
+        // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
+        deliveryCharges: charge(r).value,
+        deliverySource: charge(r).source,
+        freightForward: r.freightForward, freightRto: r.freightRto, freightNote: r.freightNote,
         landingPrice: r.landingPrice,
         // filled in by the app: amount - landing price - delivery charges (RTO: minus the delivery charges only; see lib/profit.ts)
-        profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: r.deliveryCharges ?? r.shippingCharge }),
+        profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: charge(r).value }),
       } as Record<string, string | number | null>,
     })),
   };

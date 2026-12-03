@@ -11,6 +11,7 @@ import { encryptSecret } from "../lib/secret.server";
 import { appsScriptCode, isScriptUrl, parseServiceAccount, spreadsheetIdFrom } from "../lib/google-sheet-format";
 import { callScript, prepareSheet, pushOrders, scheduleSheetPush, scriptToken } from "../lib/google-sheets.server";
 import { runSync } from "../lib/order-sync.server";
+import { delhiveryStatus, freightPending, requestFreightNow, resetFreight } from "../lib/delhivery.server";
 import { useAutoRefresh } from "../components/useAutoRefresh";
 import { Badge, Banner, Card, Page } from "../components/ui";
 import { ProgressBar } from "../components/ProgressBar";
@@ -50,7 +51,9 @@ const COLS: Col[] = [
   { key: "employeeRemark", label: "Employee Remark", kind: "text", src: "manual", w: 220 },
   { key: "dispatchDate", label: "Dispatch Date", kind: "date", src: "manual", w: 118 },
   { key: "awb", label: "AWB/Tracking No.", kind: "text", src: "manual", w: 150 },
-  { key: "deliveryCharges", label: "Delivery Charges", kind: "number", src: "manual", w: 110 },
+  { key: "freightForward", label: "Freight (Delhivery)", kind: "readonly", src: "shopify", w: 120 },
+  { key: "freightRto", label: "RTO Charges", kind: "readonly", src: "shopify", w: 105 },
+  { key: "deliveryCharges", label: "Delivery Charges", kind: "number", src: "manual", w: 115 },
   { key: "landingPrice", label: "Landing Price", kind: "number", src: "manual", w: 110 },
   { key: "profitLoss", label: "Profit / Loss", kind: "readonly", src: "shopify", w: 110 },
 ];
@@ -61,12 +64,18 @@ const ROW_FIELDS = new Set(["orderName", "orderDate", "customerName", "productNa
 const DATE_FIELDS = new Set(["callDate", "dispatchDate", "orderDate"]);
 /** The columns that are about one ITEM; every item row shows them. The other columns are about the whole order (first row only). */
 const ITEM_COLS = new Set(["orderName", "productName", "qty", "unitPrice"]);
-const NUM_FIELDS =new Set(["amount", "deliveryCharges", "landingPrice", "qty"]);
+const DC_TITLE: Record<string, string> = {
+  manual: "Typed by you. Clear the box to use Delhivery's charge again.",
+  delhivery: "Delhivery freight (automatic): forward, plus the return trip for an RTO order. Type a number to replace it.",
+  shopify: "No Delhivery charge yet: this is the shipping line the customer paid in Shopify. Type a number or fetch Delhivery charges.",
+};
+const NUM_FIELDS = new Set(["amount", "deliveryCharges", "landingPrice", "qty"]);
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const data = await loadOrderSheet(session.shop, new URL(request.url));
-  return { ...data, script: appsScriptCode(scriptToken(session.shop)), tasks: [getTask(session.shop, "sync"), getTask(session.shop, "sheet")].filter((t): t is NonNullable<typeof t> => t !== null) };
+  const delhivery = { ...delhiveryStatus(), pending: await freightPending(session.shop).catch(() => 0) };
+  return { ...data, delhivery, script: appsScriptCode(scriptToken(session.shop)), tasks: [getTask(session.shop, "sync"), getTask(session.shop, "sheet")].filter((t): t is NonNullable<typeof t> => t !== null) };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -117,6 +126,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (intent === "gs-disconnect") {
     await prisma.googleSheetConfig.deleteMany({ where: { shop } });
     return { ok: true, message: "Google Sheet disconnected. Your sheet keeps its last data; nothing more is sent." };
+  }
+  if (intent === "freight-fetch") {
+    const st = delhiveryStatus();
+    if (!st.configured) return { ok: false, message: `Delhivery is not set up on the server yet. Missing: ${st.missing.join(", ")}.` };
+    const n = await requestFreightNow(shop);
+    return { ok: true, message: n ? `${n} order${n === 1 ? "" : "s"} are being checked with Delhivery now (10 every 10 seconds).` : "Every dispatched order already has its Delhivery charge." };
+  }
+  if (intent === "freight-reset") {
+    const st = delhiveryStatus();
+    if (!st.configured) return { ok: false, message: `Delhivery is not set up on the server yet. Missing: ${st.missing.join(", ")}.` };
+    const n = await resetFreight(shop);
+    return { ok: true, message: `${n.toLocaleString()} orders will get their Delhivery charge again (10 every 10 seconds). Charges you typed are kept.` };
   }
   if (intent === "add") {
     await prisma.orderSheet.create({
@@ -186,7 +207,7 @@ function Cell({ row, col }: { row: { id: string; isManual: boolean; v: Record<st
   };
 
   if (!editable) {
-    const text = col.kind === "date" ? day(raw as string | null) : col.key === "amount" || col.key === "unitPrice" ? money(raw) : col.key === "profitLoss" ? signed(raw) : String(raw ?? "");
+    const text = col.kind === "date" ? day(raw as string | null) : col.key === "amount" || col.key === "unitPrice" || col.key === "freightForward" || col.key === "freightRto" ? money(raw) : col.key === "profitLoss" ? signed(raw) : String(raw ?? "");
     return <span className="os-ro" title={text}>{text}</span>;
   }
   const key = `${row.id}-${col.key}-${raw ?? ""}`;
@@ -353,6 +374,39 @@ export default function OrderSheet() {
       </p>
 
       <Card
+        title="Delivery Charges"
+        action={
+          d.delhivery.configured ? <Badge tone="success">Delhivery connected</Badge> : <Badge tone="warning">Delhivery not set up</Badge>
+        }
+      >
+        <div className="d-kpis os-dc">
+          <div className="d-kpi"><div className="d-kpi-label">Total delivery charges</div><div className="d-kpi-value">₹{d.delivery.total.toLocaleString("en-IN")}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">Forward (to the customer)</div><div className="d-kpi-value">₹{d.delivery.forward.toLocaleString("en-IN")}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">RTO (return trip){d.delivery.rtoOrders ? ` · ${d.delivery.rtoOrders} orders` : ""}</div><div className="d-kpi-value" style={d.delivery.rto ? { color: "#9a2417" } : undefined}>₹{d.delivery.rto.toLocaleString("en-IN")}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">Average per order</div><div className="d-kpi-value">₹{d.delivery.average.toLocaleString("en-IN")}</div></div>
+        </div>
+        <p className="o-muted os-note" style={{ margin: "8px 0 10px" }}>
+          For the {d.delivery.orders.toLocaleString()} dispatched order{d.delivery.orders === 1 ? "" : "s"} shown by the filters above ({d.delivery.withCharge.toLocaleString()} with a charge
+          {d.delivery.missing ? <>, <b>{d.delivery.missing.toLocaleString()} without one yet</b></> : ""}). Cancelled orders and orders not yet dispatched are not counted.
+          {d.delivery.typed ? ` ₹${d.delivery.typed.toLocaleString("en-IN")} of the total was typed by you.` : ""} A returned (RTO) order costs its forward trip plus the return trip.
+        </p>
+        {!d.delhivery.configured ? (
+          <Banner tone="warning">
+            Delhivery is not set up on the server. Add these in the server settings (Hostinger → Environment variables), then restart the app: <b>{d.delhivery.missing.join(", ")}</b>.
+            Optional: DELHIVERY_DEFAULT_WEIGHT_G (grams per piece when Shopify has no weight, default 500), DELHIVERY_MODE (S surface or E express, default S).
+          </Banner>
+        ) : (
+          <div className="o-row" style={{ gap: 10, flexWrap: "wrap" }}>
+            <Form method="post"><button name="intent" value="freight-fetch" disabled={busy}>Fetch Delhivery charges{d.delhivery.pending ? ` (${d.delhivery.pending} waiting)` : ""}</button></Form>
+            <Form method="post" onSubmit={(e) => { if (!window.confirm("Fetch the Delhivery charge again for ALL dispatched orders? Charges you typed are kept.")) e.preventDefault(); }}>
+              <button className="ghost" name="intent" value="freight-reset" disabled={busy}>Recalculate all</button>
+            </Form>
+            <span className="o-muted">New dispatched orders get their charge by themselves. Hover the Freight cell of an order to see why one failed.</span>
+          </div>
+        )}
+      </Card>
+
+      <Card
         title={`Counters by ${d.kind}`}
         action={
           <div className="d-range" role="group" aria-label="Group counters by">
@@ -426,7 +480,7 @@ export default function OrderSheet() {
                   <tr key={`${r.id}-${i}`} className={`os-row st-${r.status}${first ? "" : " os-sub"}`}>
                     {COLS.map((c) =>
                       first || ITEM_COLS.has(c.key) ? (
-                        <td key={c.key} className={c.key === "profitLoss" && profitTone(r.v.profitLoss as number | null) ? `pl-${profitTone(r.v.profitLoss as number | null)}` : undefined}>
+                        <td key={c.key} className={c.key === "profitLoss" && profitTone(r.v.profitLoss as number | null) ? `pl-${profitTone(r.v.profitLoss as number | null)}` : c.key === "deliveryCharges" && r.v.deliverySource ? `dc-${r.v.deliverySource}` : undefined} title={c.key === "deliveryCharges" ? DC_TITLE[String(r.v.deliverySource ?? "")] : c.key === "freightForward" && r.v.freightNote ? String(r.v.freightNote) : undefined}>
                           {first || c.key !== "orderName" ? <Cell row={row} col={c} /> : <span className="os-ro os-dim" title={String(r.v.orderName ?? "")}>{String(r.v.orderName ?? "")}</span>}
                         </td>
                       ) : (

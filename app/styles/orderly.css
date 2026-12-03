@@ -425,6 +425,14 @@ mark.wa-hit { background: #ffe9a8; color: inherit; border-radius: 3px; padding: 
 .bd-status.st-Fulfilled { background: #e4f2e1; color: #2f6b2a; border-color: #c3dfbe; }
 .bd-status.st-Unfulfilled { background: #fdeed6; color: #8a5a10; border-color: #f0d6a3; }
 
+/* Delivery Charges cell: green italic = Delhivery's number (automatic), grey = Shopify's shipping line (no Delhivery charge yet), normal = typed by a person */
+.os td.dc-delhivery input { color: #2f6b2a; font-style: italic; }
+.os td.dc-shopify input { color: #8a7a6a; font-style: italic; }
+.os td.dc-manual input { font-weight: 700; }
+
+.os-dc { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 0; }
+@media (max-width: 900px) { .os-dc { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 /* Order Update: counters by period */
 .os-scroll { overflow-x: auto; }
 .orderly table.os-periods { width: 100%; border-collapse: collapse; }
