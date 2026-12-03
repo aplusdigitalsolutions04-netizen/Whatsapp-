@@ -388,7 +388,8 @@ export default function OrderSheet() {
         <p className="o-muted os-note" style={{ margin: "8px 0 10px" }}>
           For the {d.delivery.orders.toLocaleString()} dispatched order{d.delivery.orders === 1 ? "" : "s"} shown by the filters above ({d.delivery.withCharge.toLocaleString()} with a charge
           {d.delivery.missing ? <>, <b>{d.delivery.missing.toLocaleString()} without one yet</b></> : ""}). Cancelled orders and orders not yet dispatched are not counted.
-          {d.delivery.typed ? ` ₹${d.delivery.typed.toLocaleString("en-IN")} of the total was typed by you.` : ""} A returned (RTO) order costs its forward trip plus the return trip.
+          {d.delivery.typed ? ` ₹${d.delivery.typed.toLocaleString("en-IN")} of the total was typed by you.` : ""}
+          {d.delivery.shopify ? ` ₹${d.delivery.shopify.toLocaleString("en-IN")} is the shipping the customer paid in Shopify (no Delhivery charge yet), not a Delhivery cost.` : ""} A returned (RTO) order costs its forward trip plus the return trip.
         </p>
         {!d.delhivery.configured ? (
           <Banner tone="warning">

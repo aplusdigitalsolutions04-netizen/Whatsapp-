@@ -20,7 +20,7 @@ export async function deliverySummary(where: Record<string, unknown>) {
     take: 50_000,
   });
   const mode = rtoMode();
-  const out = { total: 0, forward: 0, rto: 0, typed: 0, orders: 0, withCharge: 0, missing: 0, rtoOrders: 0 };
+  const out = { total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, rtoOrders: 0 };
   for (const r of rows) {
     if (r.status === "Cancelled" || !(r.trackingNo || r.awb)) continue;
     out.orders++;
@@ -32,6 +32,7 @@ export async function deliverySummary(where: Record<string, unknown>) {
     out.withCharge++;
     out.total += c.value;
     if (c.source === "manual") out.typed += c.value;
+    else if (c.source === "shopify") out.shopify += c.value; // the shipping line the customer paid: no Delhivery number yet, not a Delhivery cost
     else if (r.status === "RTO") {
       out.rtoOrders++;
       const rto = r.freightRto ?? 0;
@@ -40,7 +41,7 @@ export async function deliverySummary(where: Record<string, unknown>) {
     } else out.forward += c.value;
   }
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  return { ...out, total: r2(out.total), forward: r2(out.forward), rto: r2(out.rto), typed: r2(out.typed), average: out.withCharge ? r2(out.total / out.withCharge) : 0 };
+  return { ...out, total: r2(out.total), forward: r2(out.forward), rto: r2(out.rto), typed: r2(out.typed), shopify: r2(out.shopify), average: out.withCharge ? r2(out.total / out.withCharge) : 0 };
 }
 
 /** Everything the Order Update page needs: rows, counters, the counters by period, filters. */

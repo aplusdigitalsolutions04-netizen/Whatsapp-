@@ -254,3 +254,62 @@ test("Google Sheet: Delivery Charges (column AA) holds the Delhivery charge, for
   const rows = sheetRows({ ...base, items });
   assert.deepEqual([rows[1][26], rows[1][31], rows[1][32]], ["", "", ""], "the charge is on the first item row only, so a sum is right");
 });
+
+test("Delhivery: the real HTTP request (address, token header, JSON answer, error codes) against a local Delhivery stand-in", async () => {
+  const { createServer } = await import("node:http");
+  const s: any = await loadApp("/app/lib/delhivery.server.ts");
+  const seen: { path: string; auth: string | undefined; accept: string | undefined }[] = [];
+  let code = 200;
+  const server = createServer((req, res) => {
+    seen.push({ path: req.url ?? "", auth: req.headers.authorization, accept: req.headers.accept });
+    const q = new URL(req.url ?? "", "http://x").searchParams;
+    res.statusCode = code;
+    res.setHeader("content-type", "application/json");
+    res.end(code === 200 ? JSON.stringify([{ zone: "B", total_amount: q.get("ss") === "RTO" ? 48.5 : 91.25, gross_amount: 77 }]) : '{"error":"nope"}');
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const port = (server.address() as any).port;
+  try {
+    await prisma.orderSheet.deleteMany({ where: { shop: SHOP } });
+    const cfg = cfgOf({ ...ENV, DELHIVERY_API_BASE: `http://127.0.0.1:${port}` });
+    const ok = await s.fetchEstimate(cfg, { destPin: "560001", weightG: 500, status: "Delivered", cod: true, codAmount: 1000 });
+    assert.deepEqual(ok, { ok: true, amount: 91.25, zone: "B" });
+    assert.ok(seen[0].path.startsWith("/api/kinko/v1/invoice/charges/.json?"), seen[0].path);
+    assert.equal(seen[0].auth, "Token tok-secret-1234");
+    assert.match(String(seen[0].accept), /json/);
+    assert.equal((await s.fetchEstimate(cfg, { destPin: "560001", weightG: 500, status: "RTO", cod: false, codAmount: 0 })).amount, 48.5);
+
+    // a whole order through the worker with the real fetch
+    const row = await order({ status: "RTO" });
+    const out = await s.processFreightQueue({ shop: SHOP, env: { ...ENV, DELHIVERY_API_BASE: `http://127.0.0.1:${port}` }, run: weights([{ q: 1, g: 250 }]), sleep: noSleep });
+    assert.equal(out.updated, 1);
+    const saved = await prisma.orderSheet.findUniqueOrThrow({ where: { id: row.id } });
+    assert.deepEqual([saved.freightForward, saved.freightRto], [91.25, 48.5]);
+
+    code = 403;
+    const denied = await s.fetchEstimate(cfg, { destPin: "560001", weightG: 500, status: "Delivered", cod: false, codAmount: 0 });
+    assert.equal(denied.ok, false);
+    assert.match(denied.error, /HTTP 403.*API token was not accepted/);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("Delivery Charges card numbers: Delhivery forward / RTO, typed and Shopify's shipping line are kept apart; cancelled and undispatched orders are left out", async () => {
+  const { deliverySummary }: any = await loadApp("/app/lib/order-sheet-data.server.ts");
+  await prisma.orderSheet.deleteMany({ where: { shop: SHOP } });
+  await order({ status: "Delivered", freightForward: 60 }); // Delhivery forward
+  await order({ status: "RTO", freightForward: 55, freightRto: 50 }); // RTO: 55 forward + 50 return
+  await order({ status: "Fulfilled", deliveryCharges: 80, freightForward: 60 }); // typed
+  await order({ status: "Delivered", shippingCharge: 40 }); // only Shopify's shipping line
+  await order({ status: "Fulfilled" }); // nothing yet: missing
+  await order({ status: "Cancelled", freightForward: 99 }); // cancelled: not counted
+  await order({ status: "Unfulfilled", trackingNo: null, awb: null }); // not dispatched: not counted
+  const d = await deliverySummary({ shop: SHOP });
+  assert.deepEqual(
+    { total: d.total, forward: d.forward, rto: d.rto, typed: d.typed, shopify: d.shopify, orders: d.orders, withCharge: d.withCharge, missing: d.missing, rtoOrders: d.rtoOrders },
+    { total: 285, forward: 115, rto: 50, typed: 80, shopify: 40, orders: 5, withCharge: 4, missing: 1, rtoOrders: 1 },
+  );
+  assert.equal(d.average, 71.25);
+  assert.equal(d.forward + d.rto + d.typed + d.shopify, d.total, "the parts add up to the total");
+});
