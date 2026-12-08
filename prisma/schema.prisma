@@ -48,6 +48,8 @@ model BotSettings {
   // "openai" | "anthropic"
   aiProvider             String   @default("openai")
   aiModel                String   @default("")
+  // address of the AI for the "custom" provider (https, e.g. https://api.example.com/v1); empty for the ready-made providers
+  aiBaseUrl              String   @default("")
   aiKeyEnc               String?
   // Personal numbers typed by the owner (one per line). The bot stays silent for them unless a message starts with ! # or $
   savedNumbers           String   @default("")

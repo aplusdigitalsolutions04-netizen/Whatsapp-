@@ -1,10 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
-import { DEFAULT_MODEL } from "../lib/ai-models";
+import { AI_PROVIDERS, providerInfo } from "../lib/ai-models";
 import { clearAiKey, getAiPublicState, saveAiConfig, testAiKey } from "../lib/ai.server";
 import { getSettings, saveSettings } from "../lib/settings.server";
 import { EDITABLE_TEMPLATES } from "../lib/templates";
@@ -44,6 +44,8 @@ export default function Settings() {
   const { settings, shop, ai, widgetScript } = useLoaderData<typeof loader>();
   const saved = useActionData<typeof action>();
   const saving = useNavigation().state === "submitting";
+  const [provider, setProvider] = useState(ai.provider); // the chosen AI; its model default, key link and address field follow it
+  const pinfo = providerInfo(provider);
   const shopify = useAppBridge();
 
   useEffect(() => {
@@ -153,19 +155,28 @@ export default function Settings() {
         <Form method="post">
           <input type="hidden" name="intent" value="ai_save" />
           <label className="o-field">
-            <span>Provider</span>
-            <select name="aiProvider" defaultValue={ai.provider}>
-              <option value="openai">OpenAI</option>
-              <option value="anthropic">Anthropic (Claude)</option>
+            <span>AI provider (any AI works: pick yours, or &quot;Other&quot; for one that is not in the list)</span>
+            <select name="aiProvider" value={provider} onChange={(e) => setProvider(e.target.value)}>
+              {AI_PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
           </label>
+          {pinfo.custom && (
+            <label className="o-field">
+              <span>Address of the AI (https, up to /v1), for example https://api.together.xyz/v1</span>
+              <input name="aiBaseUrl" defaultValue={ai.baseUrl} maxLength={200} autoComplete="off" spellCheck={false} placeholder="https://api.example.com/v1" style={{ width: "100%" }} />
+            </label>
+          )}
           <label className="o-field">
-            <span>Model (leave empty for default: OpenAI {DEFAULT_MODEL.openai}, Claude {DEFAULT_MODEL.anthropic})</span>
-            <input name="aiModel" defaultValue={ai.model} maxLength={80} autoComplete="off" />
+            <span>Model {pinfo.custom ? "(required: the model name the AI company gives)" : `(leave empty for the default: ${pinfo.defaultModel})`}</span>
+            <input name="aiModel" defaultValue={ai.model} maxLength={80} autoComplete="off" placeholder={pinfo.defaultModel} />
           </label>
           <label className="o-field">
-            <span>API key {ai.keySet ? "(leave empty to keep the saved key)" : ""}</span>
-            <input name="aiKey" type="password" autoComplete="new-password" spellCheck={false} placeholder={ai.keyHint ?? "sk-..."} style={{ width: "100%" }} />
+            <span>API key {ai.keySet && provider === ai.provider ? "(leave empty to keep the saved key)" : ""}</span>
+            <input name="aiKey" type="password" autoComplete="new-password" spellCheck={false} placeholder={(provider === ai.provider && ai.keyHint) || pinfo.keyHint} style={{ width: "100%" }} />
+            <small className="o-muted">
+              {pinfo.keyLink ? <>Get a key at <b>{pinfo.keyLink}</b>. </> : null}
+              A key works only with the provider it was made for, so after changing the provider paste that provider&apos;s key. Or set <code>{pinfo.envKey}</code> on the server instead.
+            </small>
           </label>
           <p><label><input type="checkbox" name="aiEnabled" defaultChecked={ai.enabled} /> Use AI for questions the bot can&apos;t answer</label></p>
           <p className="o-p"><small>With AI on, JAZZ also answers in the customer&apos;s own language (Spanish, French, Tamil, Bengali, Urdu, Arabic and more). Hindi, Hinglish and English work without AI.</small></p>

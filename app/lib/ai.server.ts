@@ -3,45 +3,69 @@ import prisma from "../db.server";
 import { logEvent, redact } from "./log.server";
 import { decryptSecret, encryptSecret } from "./secret.server";
 
-import { DEFAULT_MODEL, type AiProvider } from "./ai-models";
+import { aiBaseUrlProblem, AI_PROVIDERS, providerInfo, type AiKind } from "./ai-models";
 import type { Lang } from "./lang";
 
-export type AiConfig = { enabled: boolean; provider: AiProvider; model: string; key: string | null };
+export type AiConfig = { enabled: boolean; provider: string; kind: AiKind; label: string; model: string; baseUrl: string; key: string | null };
 
-/** DB key first, then OPENAI_API_KEY / ANTHROPIC_API_KEY from the environment. */
+/** The address the provider's API lives at: fixed for the ready-made ones, typed by the owner for "custom". */
+function baseUrlFor(providerId: string, stored: string | null | undefined): string {
+  const info = providerInfo(providerId);
+  return (info.custom ? (stored ?? "").trim() : info.baseUrl).replace(/\/+$/, "");
+}
+
+/** DB key first, then the provider's environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY ... AI_API_KEY for "Other"). */
 export async function getAiConfig(shop: string): Promise<AiConfig> {
   const row = await prisma.botSettings.findUnique({ where: { shop } });
-  const provider: AiProvider = row?.aiProvider === "anthropic" ? "anthropic" : "openai";
-  const envKey = provider === "anthropic" ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY;
-  const key = (row?.aiKeyEnc ? decryptSecret(row.aiKeyEnc) : null) ?? envKey ?? null;
-  return { enabled: !!row?.aiEnabled && !!key, provider, model: row?.aiModel || DEFAULT_MODEL[provider], key };
+  const info = providerInfo(row?.aiProvider);
+  const baseUrl = baseUrlFor(info.id, row?.aiBaseUrl);
+  const key = (row?.aiKeyEnc ? decryptSecret(row.aiKeyEnc) : null) ?? process.env[info.envKey] ?? null;
+  const usable = !!key && (!info.custom || (!!baseUrl && !aiBaseUrlProblem(baseUrl)));
+  return { enabled: !!row?.aiEnabled && usable, provider: info.id, kind: info.kind, label: info.label, model: row?.aiModel || info.defaultModel, baseUrl, key };
 }
 
 /** What the browser may see: never the key itself. */
 export async function getAiPublicState(shop: string) {
   const row = await prisma.botSettings.findUnique({ where: { shop } });
   const stored = row?.aiKeyEnc ? decryptSecret(row.aiKeyEnc) : null;
-  const provider: AiProvider = row?.aiProvider === "anthropic" ? "anthropic" : "openai";
+  const info = providerInfo(row?.aiProvider);
   return {
     enabled: row?.aiEnabled ?? false,
-    provider,
+    provider: info.id,
     model: row?.aiModel ?? "",
+    baseUrl: info.custom ? (row?.aiBaseUrl ?? "") : "",
     keySet: !!stored,
     keyHint: stored ? `••••${stored.slice(-4)}` : null,
-    envKey: !!(provider === "anthropic" ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY),
+    envKey: !!process.env[info.envKey],
+    envName: info.envKey,
   };
 }
 
 export async function saveAiConfig(shop: string, form: FormData) {
-  const provider: AiProvider = form.get("aiProvider") === "anthropic" ? "anthropic" : "openai";
+  const wanted = String(form.get("aiProvider") ?? "openai");
+  const info = AI_PROVIDERS.find((p) => p.id === wanted) ?? providerInfo("openai");
   const model = String(form.get("aiModel") ?? "").trim().slice(0, 80);
   const newKey = String(form.get("aiKey") ?? "").trim();
+  const baseUrl = info.custom ? String(form.get("aiBaseUrl") ?? "").trim().replace(/\/+$/, "").slice(0, 200) : "";
   if (newKey && (newKey.length < 20 || /\s/.test(newKey))) throw new Error("That doesn't look like a valid API key.");
+  if (info.custom) {
+    if (!baseUrl) throw new Error("Type the address of the AI (for example https://api.example.com/v1).");
+    const bad = aiBaseUrlProblem(baseUrl);
+    if (bad) throw new Error(bad);
+    if (!model) throw new Error("Type the model name for this AI (the AI company's page lists it).");
+  }
+  // A key belongs to one provider (and one address). Changing either without a new key would send the old key to the wrong place.
+  const old = await prisma.botSettings.findUnique({ where: { shop } });
+  const changed = !!old?.aiKeyEnc && (providerInfo(old.aiProvider).id !== info.id || (info.custom && (old.aiBaseUrl ?? "") !== baseUrl));
+  if (changed && !newKey) {
+    if (!process.env[info.envKey]) throw new Error(`The saved key is for another AI. Paste the API key for ${info.label}.`);
+  }
   const data = {
     aiEnabled: form.get("aiEnabled") === "on",
-    aiProvider: provider,
+    aiProvider: info.id,
     aiModel: model,
-    ...(newKey ? { aiKeyEnc: encryptSecret(newKey) } : {}),
+    aiBaseUrl: baseUrl,
+    ...(newKey ? { aiKeyEnc: encryptSecret(newKey) } : changed ? { aiKeyEnc: null } : {}),
   };
   await prisma.botSettings.upsert({ where: { shop }, create: { shop, ...data }, update: data });
 }
@@ -50,21 +74,53 @@ export async function clearAiKey(shop: string) {
   await prisma.botSettings.updateMany({ where: { shop }, data: { aiKeyEnc: null, aiEnabled: false } });
 }
 
-async function complete(cfg: AiConfig, system: string, messages: { role: "user" | "assistant"; content: string }[]) {
+type Msg = { role: "user" | "assistant"; content: string };
+
+/** Gemini wants the conversation to start with the user and the two roles to alternate: drop a leading assistant turn, join neighbours of one role. */
+function geminiContents(messages: Msg[]) {
+  const out: { role: "user" | "model"; parts: { text: string }[] }[] = [];
+  for (const m of messages) {
+    const role = m.role === "assistant" ? "model" : "user";
+    if (!out.length && role === "model") continue;
+    const last = out[out.length - 1];
+    if (last && last.role === role) last.parts[0].text += `\n${m.content}`;
+    else out.push({ role, parts: [{ text: m.content }] });
+  }
+  return out;
+}
+
+/** One question to the chosen AI. `doFetch` is replaceable for tests. The key only ever goes in a header to that provider's own address. */
+export async function complete(cfg: AiConfig, system: string, messages: Msg[], doFetch: typeof fetch = fetch) {
   if (!cfg.key) throw new Error("No API key");
   const signal = AbortSignal.timeout(15_000);
-  if (cfg.provider === "anthropic") {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
+  const fail = async (res: Response) => {
+    const j: any = await res.json().catch(() => ({}));
+    throw new Error(`${cfg.label} ${res.status}: ${j.error?.message ?? j.message ?? "request failed"}`);
+  };
+  if (cfg.kind === "anthropic") {
+    const res = await doFetch(`${cfg.baseUrl}/v1/messages`, {
       method: "POST",
       headers: { "x-api-key": cfg.key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({ model: cfg.model, max_tokens: 400, system, messages }),
       signal,
     });
+    if (!res.ok) return fail(res);
     const j: any = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(`Anthropic ${res.status}: ${j.error?.message ?? "request failed"}`);
     return String(j.content?.[0]?.text ?? "").trim();
   }
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+  if (cfg.kind === "gemini") {
+    const res = await doFetch(`${cfg.baseUrl}/models/${encodeURIComponent(cfg.model)}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": cfg.key, "content-type": "application/json" },
+      // room for the answer even when the model "thinks" first; the reply is cut to 900 characters later anyway
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: geminiContents(messages), generationConfig: { maxOutputTokens: 1200, temperature: 0.2 } }),
+      signal,
+    });
+    if (!res.ok) return fail(res);
+    const j: any = await res.json().catch(() => ({}));
+    return String((j.candidates?.[0]?.content?.parts ?? []).map((p: any) => p?.text ?? "").join("")).trim();
+  }
+  const res = await doFetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { Authorization: `Bearer ${cfg.key}`, "content-type": "application/json" },
     body: JSON.stringify({
@@ -75,8 +131,8 @@ async function complete(cfg: AiConfig, system: string, messages: { role: "user" 
     }),
     signal,
   });
+  if (!res.ok) return fail(res);
   const j: any = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`OpenAI ${res.status}: ${j.error?.message ?? "request failed"}`);
   return String(j.choices?.[0]?.message?.content ?? "").trim();
 }
 
