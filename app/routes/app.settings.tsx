@@ -163,12 +163,12 @@ export default function Settings() {
           {pinfo.custom && (
             <label className="o-field">
               <span>Address of the AI (https, up to /v1), for example https://api.together.xyz/v1</span>
-              <input name="aiBaseUrl" defaultValue={ai.baseUrl} maxLength={200} autoComplete="off" spellCheck={false} placeholder="https://api.example.com/v1" style={{ width: "100%" }} />
+              <input key={provider} name="aiBaseUrl" defaultValue={provider === ai.provider ? ai.baseUrl : ""} maxLength={200} autoComplete="off" spellCheck={false} placeholder="https://api.example.com/v1" style={{ width: "100%" }} />
             </label>
           )}
           <label className="o-field">
             <span>Model {pinfo.custom ? "(required: the model name the AI company gives)" : `(leave empty for the default: ${pinfo.defaultModel})`}</span>
-            <input name="aiModel" defaultValue={ai.model} maxLength={80} autoComplete="off" placeholder={pinfo.defaultModel} />
+            <input key={provider} name="aiModel" defaultValue={provider === ai.provider ? ai.model : ""} maxLength={80} autoComplete="off" placeholder={pinfo.defaultModel} />
           </label>
           <label className="o-field">
             <span>API key {ai.keySet && provider === ai.provider ? "(leave empty to keep the saved key)" : ""}</span>

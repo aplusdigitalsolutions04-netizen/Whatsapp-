@@ -75,6 +75,7 @@ test("complete(): OpenAI-style, Claude and Gemini send the right request and rea
   const c = fake({ choices: [{ message: { content: "ok" } }] });
   await complete(cfg("custom", { baseUrl: "https://api.together.xyz/v1", model: "m1" }), "s", [{ role: "user", content: "q" }], c.f);
   assert.equal(c.calls[0].url, "https://api.together.xyz/v1/chat/completions");
+  for (const call of [o.calls[0], a.calls[0], g.calls[0], c.calls[0]]) assert.equal(call.init.redirect, "error", "a redirect is never followed, so the key cannot be sent on to another address");
 });
 
 test("complete(): an error names the provider and status but never the key", async () => {

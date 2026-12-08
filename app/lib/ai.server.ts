@@ -103,6 +103,7 @@ export async function complete(cfg: AiConfig, system: string, messages: Msg[], d
       headers: { "x-api-key": cfg.key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({ model: cfg.model, max_tokens: 400, system, messages }),
       signal,
+    redirect: "error", // never follow a redirect: the key must only go to the address that was chosen
     });
     if (!res.ok) return fail(res);
     const j: any = await res.json().catch(() => ({}));
@@ -115,6 +116,7 @@ export async function complete(cfg: AiConfig, system: string, messages: Msg[], d
       // room for the answer even when the model "thinks" first; the reply is cut to 900 characters later anyway
       body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: geminiContents(messages), generationConfig: { maxOutputTokens: 1200, temperature: 0.2 } }),
       signal,
+    redirect: "error", // never follow a redirect: the key must only go to the address that was chosen
     });
     if (!res.ok) return fail(res);
     const j: any = await res.json().catch(() => ({}));
@@ -130,6 +132,7 @@ export async function complete(cfg: AiConfig, system: string, messages: Msg[], d
       messages: [{ role: "system", content: system }, ...messages],
     }),
     signal,
+    redirect: "error", // never follow a redirect: the key must only go to the address that was chosen
   });
   if (!res.ok) return fail(res);
   const j: any = await res.json().catch(() => ({}));
