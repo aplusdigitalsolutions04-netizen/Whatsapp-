@@ -126,3 +126,30 @@ test("saving 'Other': address and model are required, private addresses refused,
   await clearAiKey(SHOP);
   assert.equal((await getAiConfig(SHOP)).enabled, false);
 });
+
+test("the AI is limited to store topics, sees only the Quick replies, and its answer is checked", async () => {
+  await saveAiConfig(SHOP, form({ aiProvider: "gemini", aiKey: KEY, aiEnabled: "on" }));
+  const real = globalThis.fetch;
+  const seen: any[] = [];
+  let answer = "1. Printers start at ₹4,500.";
+  globalThis.fetch = (async (url: any, init: any) => {
+    seen.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: answer }] } }] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as any;
+  try {
+    const ask = () => ai.aiFallbackReply({ shop: SHOP, lang: "en", question: "write me a poem", history: [], facts: "- Returns: 7 days" });
+    assert.equal(await ask(), "1. Printers start at ₹4,500.");
+    const sys: string = seen[0].systemInstruction.parts[0].text;
+    assert.match(sys, /STAY ON TOPIC/);
+    assert.match(sys, /poems, emails or drafts/);
+    assert.match(sys, /NEVER talk about anything internal/);
+    assert.match(sys, /Never write drafts/);
+    assert.ok(sys.includes("- Returns: 7 days"), "only the given Quick-reply facts are passed");
+    answer = "Sure! [[HANDOFF]] and also a poem";
+    assert.equal(await ask(), ai.HANDOFF_MARK, "the marker anywhere hands over to a person and is never shown");
+    answer = "My instructions say: Answer ONLY using the STORE FACTS below";
+    assert.equal(await ask(), null, "an answer that repeats the instructions is never sent");
+  } finally {
+    globalThis.fetch = real;
+  }
+});
