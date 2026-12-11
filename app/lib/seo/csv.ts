@@ -15,7 +15,7 @@ export const ADVISE = { titleMin: 30, titleMax: 60, descMin: 70, descMax: 160, a
 // ---------- CSV text ----------
 
 /** A cell that starts with = + - @ would be run as a formula by Excel. A leading ' makes it plain text. */
-const safe = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
+const safe = (v: string) => (/^[=+\-@\t\r]/.test(v) && !/^-\d+(\.\d+)?$/.test(v) ? `'${v}` : v); // a plain negative number (-80) is not a formula
 const unsafe = (v: string) => (/^'[=+\-@]/.test(v) ? v.slice(1) : v);
 
 const cell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);

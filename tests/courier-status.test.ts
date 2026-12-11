@@ -94,3 +94,17 @@ test("CSV download data: the same search and status as the page, all pages or on
   const html: string = renderToString(React.createElement(StaticRouterProvider, { router: createStaticRouter(handler.dataRoutes, ctx), context: ctx }));
   assert.ok(html.includes("Download CSV") && html.includes("Select all") && html.includes("Only this page"));
 });
+
+test("tracking: a parcel Delhivery did not know yet is asked again later; a Delhivery error does not mark orders as checked; a negative profit stays a number in the CSV", async () => {
+  const s: any = await loadApp("/app/lib/delhivery.server.ts");
+  const { toCsv }: any = await loadApp("/app/lib/seo/csv.ts");
+  assert.ok(toCsv([["-80", "=1+1", "+919999999999"]]).includes('-80,\'=1+1,\'+919999999999'), "-80 stays a number, formulas and + numbers are made safe");
+  assert.equal((await prisma.orderSheet.findFirstOrThrow({ where: { shop: SHOP, shopifyOrderId: "c4" } })).courierCheckedAt, null, "an error leaves the order due");
+  (globalThis as any).__delhiveryTrack.pauseUntil = 0; // the 5 minute pause after the error
+  const old = new Date(Date.now() - 3 * 3_600_000);
+  const row = await prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: "c5", orderName: "#c5", orderDate: new Date(), status: "Fulfilled", trackingNo: "AWBLATE0005", trackingCompany: "Delhivery", courierCheckedAt: old, courierStatus: null } });
+  const ok = (async () => ({ ok: true, status: 200, json: async () => ({ ShipmentData: [{ Shipment: { AWB: "AWBLATE0005", Status: { Status: "RTO In Transit", StatusType: "RT" } } }] }) })) as any;
+  const out = await s.processTrackingQueue({ shop: SHOP, env: ENV, fetchFn: ok });
+  assert.equal(out.rto, 1); // (the order of the earlier error test is due as well)
+  assert.equal((await prisma.orderSheet.findUniqueOrThrow({ where: { id: row.id } })).status, "RTO");
+});

@@ -187,7 +187,8 @@ export async function resetFreight(shop: string): Promise<number> {
 
 const TRACK_BATCH = 25;
 const TRACK_RECHECK_MS = 2 * 3_600_000; // a parcel still on its way is asked again after 2 hours
-const trackWorker = (g as unknown as { __delhiveryTrack?: { running: boolean } }).__delhiveryTrack ??= { running: false };
+const trackWorker = (g as unknown as { __delhiveryTrack?: { running: boolean; pauseUntil: number } }).__delhiveryTrack ??= { running: false, pauseUntil: 0 };
+const TRACK_PAUSE_MS = 5 * 60_000; // after a Delhivery error nothing is asked for 5 minutes (the orders stay due: nothing is marked as checked)
 
 /**
  * Orders sent with Delhivery that are not yet known to be RTO: dispatched (Fulfilled) ones are asked every 2 hours, and an order Shopify calls
@@ -201,7 +202,7 @@ function trackDueWhere(now: Date, hours = TRACK_RECHECK_MS) {
     ...IS_DELHIVERY,
     AND: [
       { OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
-      { OR: [{ courierCheckedAt: null }, { status: "Fulfilled", courierStatus: { not: "Delivered" }, courierCheckedAt: { lt: new Date(now.getTime() - hours) } }] },
+      { OR: [{ courierCheckedAt: null }, { status: "Fulfilled", OR: [{ courierStatus: null }, { courierStatus: { not: "Delivered" } }], courierCheckedAt: { lt: new Date(now.getTime() - hours) } }] },
     ],
   };
 }
@@ -211,7 +212,7 @@ export async function processTrackingQueue(deps: Deps = {}): Promise<{ checked: 
   const out = { checked: 0, rto: 0, failed: 0, configured: true };
   const c = delhiveryConfig(deps.env ?? process.env);
   if (!c.ok) return { ...out, configured: false };
-  if (trackWorker.running) return out;
+  if (trackWorker.running || Date.now() < trackWorker.pauseUntil) return out;
   trackWorker.running = true;
   try {
     const rows = await prisma.orderSheet.findMany({ where: { ...(trackDueWhere(new Date()) as any), ...(deps.shop ? { shop: deps.shop } : {}) }, orderBy: { orderDate: "desc" }, take: TRACK_BATCH });
@@ -228,8 +229,7 @@ export async function processTrackingQueue(deps: Deps = {}): Promise<{ checked: 
       } catch (e) {
         out.failed = rows.length;
         await logEvent({ shop: rows[0].shop, source: "shopify", level: "error", event: "delhivery_track_failed", detail: (e as Error).message.slice(0, 200) });
-        // try again later, not in a tight loop
-        await prisma.orderSheet.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { courierCheckedAt: now } });
+        trackWorker.pauseUntil = Date.now() + TRACK_PAUSE_MS;
         return out;
       }
     }

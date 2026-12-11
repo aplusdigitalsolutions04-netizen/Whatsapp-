@@ -2,7 +2,7 @@ import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "re
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Form, Link, useActionData, useFetcher, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { Download, ExternalLink, Pin, PinOff, Plus, RefreshCw, Sheet, X } from "lucide-react";
+import { Download, ExternalLink, LayoutDashboard, Pin, PinOff, Plus, RefreshCw, Sheet, Table2, X } from "lucide-react";
 import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
 import { SHEET_STATUSES, type SheetStatus } from "../lib/order-map";
@@ -143,7 +143,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
   if (intent === "export") {
     // the same filters as the page (they are in the address); all pages, or just the page on screen
-    const data = await exportOrderSheet(shop, new URL(request.url), form.get("scope") === "page" ? "page" : "all");
+    const at = new URL(request.url);
+    const qs = String(form.get("qs") ?? "");
+    if (qs.startsWith("?")) at.search = qs; // the page's own search / status / page number, sent explicitly
+    const data = await exportOrderSheet(shop, at, form.get("scope") === "page" ? "page" : "all");
     return { ok: true, export: data };
   }
   if (intent === "add") {
@@ -361,8 +364,8 @@ export default function OrderSheet() {
       {d.everything === 0 && !d.sync?.lastSyncAt && <Banner tone="info">First sync is running. Your Shopify orders will appear here in a moment.</Banner>}
 
       <div className="os-tabs" role="tablist" aria-label="Order Update sections">
-        <Link role="tab" aria-selected={d.tab === "overview"} to={link({ tab: "overview", page: "1" })} className={d.tab === "overview" ? "on" : ""} preventScrollReset>Overview</Link>
-        <Link role="tab" aria-selected={d.tab === "sheet"} to={link({ tab: "sheet" })} className={d.tab === "sheet" ? "on" : ""} preventScrollReset>Sheet <span className="os-tab-n">{d.listed.toLocaleString()}</span></Link>
+        <Link role="tab" aria-selected={d.tab === "overview"} to={link({ tab: "overview", page: "1" })} className={d.tab === "overview" ? "on" : ""} preventScrollReset><LayoutDashboard size={15} /> Overview</Link>
+        <Link role="tab" aria-selected={d.tab === "sheet"} to={link({ tab: "sheet" })} className={d.tab === "sheet" ? "on" : ""} preventScrollReset><Table2 size={15} /> Sheet <span className="os-tab-n">{d.listed.toLocaleString()}</span></Link>
       </div>
 
       {d.tab === "overview" && (
@@ -563,7 +566,7 @@ export default function OrderSheet() {
           <div className="o-row" style={{ gap: 16, marginTop: 10, flexWrap: "wrap" }}>
             <label><input type="radio" name="exp-scope" checked={expScope === "all"} onChange={() => setExpScope("all")} /> All {d.listed.toLocaleString()} order{d.listed === 1 ? "" : "s"} matching the search and status</label>
             <label><input type="radio" name="exp-scope" checked={expScope === "page"} onChange={() => setExpScope("page")} /> Only this page</label>
-            <button type="button" disabled={!expCols.length || exp.state !== "idle"} onClick={() => exp.submit({ intent: "export", scope: expScope }, { method: "post" })}>
+            <button type="button" disabled={!expCols.length || exp.state !== "idle"} onClick={() => exp.submit({ intent: "export", scope: expScope, qs: window.location.search }, { method: "post" })}>
               {exp.state !== "idle" ? "Preparing…" : `Download (${expCols.length} column${expCols.length === 1 ? "" : "s"})`}
             </button>
           </div>
