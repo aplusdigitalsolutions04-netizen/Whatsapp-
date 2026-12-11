@@ -4126,7 +4126,6 @@ function deliveryCharge(r, rtoMode2 = "sum") {
     }
     return fwd === null ? { value: null, source: "" } : { value: fwd, source: "delhivery" };
   }
-  if (typeof r.shippingCharge === "number" && Number.isFinite(r.shippingCharge)) return { value: r.shippingCharge, source: "shopify" };
   return { value: null, source: "" };
 }
 const num$1 = (n) => typeof n === "number" && Number.isFinite(n) ? n : null;
@@ -5294,17 +5293,25 @@ async function fetchFreightForRow(row, cfg, deps = {}) {
   await prisma.orderSheet.update({ where: { id: row.id }, data });
   return "updated";
 }
+const IS_DELHIVERY = { trackingCompany: { contains: "delhivery" } };
 function dueWhere(now) {
   const retry2 = { OR: [{ freightAt: null }, { freightAt: { lt: new Date(now.getTime() - RETRY_AFTER_MS) } }] };
   return {
     isManual: false,
     status: { not: "Cancelled" },
+    ...IS_DELHIVERY,
     AND: [
       { OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
       retry2,
       { OR: [{ freightForward: null }, { status: "RTO", freightRto: null }] }
     ]
   };
+}
+async function clearForeignFreight(shop) {
+  await prisma.orderSheet.updateMany({
+    where: { isManual: false, ...shop ? { shop } : {}, OR: [{ freightForward: { not: null } }, { freightRto: { not: null } }], AND: [{ OR: [{ trackingCompany: null }, { NOT: IS_DELHIVERY }] }] },
+    data: { freightForward: null, freightRto: null, freightWeightG: null, freightAt: null, freightNote: null }
+  });
 }
 async function processFreightQueue(deps = {}) {
   var _a2;
@@ -5314,6 +5321,7 @@ async function processFreightQueue(deps = {}) {
   if (worker.running) return out;
   worker.running = true;
   try {
+    await clearForeignFreight(deps.shop);
     const rows = await prisma.orderSheet.findMany({ where: { ...dueWhere(/* @__PURE__ */ new Date()), ...deps.shop ? { shop: deps.shop } : {} }, orderBy: { orderDate: "desc" }, take: BATCH });
     const shops = /* @__PURE__ */ new Set();
     for (const r of rows) {
@@ -5335,13 +5343,14 @@ async function freightPending(shop) {
   return prisma.orderSheet.count({ where: { ...dueWhere(new Date(Date.now() + RETRY_AFTER_MS)), ...shop ? { shop } : {} } });
 }
 async function requestFreightNow(shop) {
+  await clearForeignFreight(shop);
   await prisma.orderSheet.updateMany({ where: { shop, isManual: false, freightForward: null, freightAt: { not: null } }, data: { freightAt: null } });
   await prisma.orderSheet.updateMany({ where: { shop, isManual: false, status: "RTO", freightRto: null, freightAt: { not: null } }, data: { freightAt: null } });
   return prisma.orderSheet.count({ where: { ...dueWhere(/* @__PURE__ */ new Date()), shop } });
 }
 async function resetFreight(shop) {
   const r = await prisma.orderSheet.updateMany({
-    where: { shop, isManual: false, OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
+    where: { shop, isManual: false, ...IS_DELHIVERY, OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
     data: { freightForward: null, freightRto: null, freightWeightG: null, freightAt: null, freightNote: null }
   });
   return r.count;

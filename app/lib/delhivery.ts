@@ -141,7 +141,8 @@ const n2 = (x: number) => Math.round(x * 100) / 100;
  *  1. what a person typed (always wins),
  *  2. Delhivery's freight: forward (+ RTO for a returned order; see `rtoMode`). An RTO order whose return charge is not fetched yet has no value
  *     (it never falls back to something wrong),
- *  3. only when there is no Delhivery data at all: the shipping line Shopify charged the customer (kept as before).
+ *  3. nothing: the shipping line Shopify charged the customer is what the CUSTOMER paid, not a cost, so it is never shown as Delivery Charges.
+ *     (Parcels sent with another courier stay empty until a person types the charge.)
  */
 export function deliveryCharge(r: ChargeRow, rtoMode: RtoMode = "sum"): DeliveryCharge {
   if (typeof r.deliveryCharges === "number" && Number.isFinite(r.deliveryCharges)) return { value: r.deliveryCharges, source: "manual" };
@@ -154,6 +155,5 @@ export function deliveryCharge(r: ChargeRow, rtoMode: RtoMode = "sum"): Delivery
     }
     return fwd === null ? { value: null, source: "" } : { value: fwd, source: "delhivery" };
   }
-  if (typeof r.shippingCharge === "number" && Number.isFinite(r.shippingCharge)) return { value: r.shippingCharge, source: "shopify" };
   return { value: null, source: "" };
 }

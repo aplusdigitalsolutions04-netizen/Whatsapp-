@@ -40,12 +40,12 @@ test("profit tone: green above zero, red below, nothing at zero or unknown", () 
   assert.equal(profitTone(null), "");
 });
 
-test("Order Update page data: Landing Price and Profit / Loss per order; Shopify's shipping line is the delivery charge until a person types one", async () => {
+test("Order Update page data: Landing Price and Profit / Loss per order; a typed delivery charge counts; Shopify's shipping line (what the customer paid) does not", async () => {
   let n = 0;
   const order = (over: Record<string, unknown>) =>
     prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: `pl${++n}`, orderName: `#PL${n}`, orderDate: new Date(), ...over } });
   await order({ status: "Delivered", amount: 3000, landingPrice: 2000, deliveryCharges: 100 }); // +900
-  await order({ status: "Delivered", amount: 3000, landingPrice: 2000, shippingCharge: 60 }); // shipping line used: +940
+  await order({ status: "Delivered", amount: 3000, landingPrice: 2000, shippingCharge: 60 }); // the shipping line the customer paid is not a cost: no delivery charge, +1000
   await order({ status: "RTO", amount: 3000, landingPrice: 2000, deliveryCharges: 100 }); // -100
   await order({ status: "Cancelled", amount: 3000, landingPrice: 2000, deliveryCharges: 100 }); // empty
   await order({ status: "Delivered", amount: 3000, deliveryCharges: 100 }); // no landing price: empty
@@ -53,7 +53,7 @@ test("Order Update page data: Landing Price and Profit / Loss per order; Shopify
   const by = (name: string) => rows.find((r) => r.v.orderName === name)!.v;
   assert.equal(by("#PL1").profitLoss, 900);
   assert.equal(by("#PL1").landingPrice, 2000);
-  assert.equal(by("#PL2").profitLoss, 940);
+  assert.equal(by("#PL2").profitLoss, 1000);
   assert.equal(by("#PL3").profitLoss, -100);
   assert.equal(by("#PL4").profitLoss, null);
   assert.equal(by("#PL5").profitLoss, null);

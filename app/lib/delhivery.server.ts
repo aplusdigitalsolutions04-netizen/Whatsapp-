@@ -108,18 +108,30 @@ export async function fetchFreightForRow(row: Row, cfg: DelhiveryConfig, deps: D
   return "updated";
 }
 
-/** Orders that have an AWB and still need a freight number (forward, or the RTO charge of a returned order), not tried in the last 30 minutes. */
+/** Only parcels sent with Delhivery have a Delhivery charge: the courier name Shopify has on the fulfilment must say Delhivery. */
+const IS_DELHIVERY = { trackingCompany: { contains: "delhivery" } };
+
+/** Orders sent with Delhivery (see IS_DELHIVERY) that have an AWB and still need a freight number (forward, or the RTO charge of a returned order), not tried in the last 30 minutes. */
 function dueWhere(now: Date) {
   const retry = { OR: [{ freightAt: null }, { freightAt: { lt: new Date(now.getTime() - RETRY_AFTER_MS) } }] };
   return {
     isManual: false,
     status: { not: "Cancelled" },
+    ...IS_DELHIVERY,
     AND: [
       { OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
       retry,
       { OR: [{ freightForward: null }, { status: "RTO", freightRto: null }] },
     ],
   };
+}
+
+/** A charge that was fetched for an order another courier carried (or one with no courier name) is wrong: remove it. A number a person typed is never touched. */
+async function clearForeignFreight(shop?: string) {
+  await prisma.orderSheet.updateMany({
+    where: { isManual: false, ...(shop ? { shop } : {}), OR: [{ freightForward: { not: null } }, { freightRto: { not: null } }], AND: [{ OR: [{ trackingCompany: null }, { NOT: IS_DELHIVERY }] }] },
+    data: { freightForward: null, freightRto: null, freightWeightG: null, freightAt: null, freightNote: null },
+  });
 }
 
 /** One round: up to 10 orders. Safe to call often; two rounds never overlap. */
@@ -130,6 +142,7 @@ export async function processFreightQueue(deps: Deps = {}): Promise<{ updated: n
   if (worker.running) return out;
   worker.running = true;
   try {
+    await clearForeignFreight(deps.shop);
     const rows = await prisma.orderSheet.findMany({ where: { ...(dueWhere(new Date()) as any), ...(deps.shop ? { shop: deps.shop } : {}) }, orderBy: { orderDate: "desc" }, take: BATCH });
     const shops = new Set<string>();
     for (const r of rows) {
@@ -155,6 +168,7 @@ export async function freightPending(shop?: string): Promise<number> {
 
 /** "Fetch now": orders that failed before are tried again at once (not after 30 minutes). Returns how many are waiting. */
 export async function requestFreightNow(shop: string): Promise<number> {
+  await clearForeignFreight(shop);
   await prisma.orderSheet.updateMany({ where: { shop, isManual: false, freightForward: null, freightAt: { not: null } }, data: { freightAt: null } });
   await prisma.orderSheet.updateMany({ where: { shop, isManual: false, status: "RTO", freightRto: null, freightAt: { not: null } }, data: { freightAt: null } });
   return prisma.orderSheet.count({ where: { ...(dueWhere(new Date()) as any), shop } });
@@ -163,7 +177,7 @@ export async function requestFreightNow(shop: string): Promise<number> {
 /** "Recalculate all": forgets the stored freight of dispatched orders (not the ones a person typed) so the worker fetches it again. */
 export async function resetFreight(shop: string): Promise<number> {
   const r = await prisma.orderSheet.updateMany({
-    where: { shop, isManual: false, OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
+    where: { shop, isManual: false, ...IS_DELHIVERY, OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
     data: { freightForward: null, freightRto: null, freightWeightG: null, freightAt: null, freightNote: null },
   });
   return r.count;

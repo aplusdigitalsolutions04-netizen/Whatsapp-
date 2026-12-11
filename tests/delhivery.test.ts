@@ -76,7 +76,7 @@ test("Delivery Charges: typed number wins, then Delhivery (forward + RTO for a r
   assert.deepEqual(deliveryCharge(r({ deliveryCharges: 80, freightForward: 60 })), { value: 80, source: "manual" });
   assert.deepEqual(deliveryCharge(r({ deliveryCharges: 0, freightForward: 60 })), { value: 0, source: "manual" }, "a typed 0 is a number too");
   assert.deepEqual(deliveryCharge(r({ freightForward: 60.5, shippingCharge: 40 })), { value: 60.5, source: "delhivery" });
-  assert.deepEqual(deliveryCharge(r({ shippingCharge: 40 })), { value: 40, source: "shopify" }, "no Delhivery data at all: the old behaviour");
+  assert.deepEqual(deliveryCharge(r({ shippingCharge: 40 })), { value: null, source: "" }, "no Delhivery data: the shipping line the customer paid is not a cost, so it is not shown");
   assert.deepEqual(deliveryCharge(r({})), { value: null, source: "" });
   const rto = r({ status: "RTO", freightForward: 55, freightRto: 50 });
   assert.deepEqual(deliveryCharge(rto), { value: 105, source: "delhivery" }, "an RTO order: the way there and back");
@@ -106,7 +106,7 @@ const noSleep = async () => undefined;
 let n = 0;
 const order = (over: Record<string, unknown> = {}) =>
   prisma.orderSheet.create({
-    data: { shop: SHOP, shopifyOrderId: `dh${++n}`, orderName: `#DH${n}`, orderDate: new Date(2026, 10, 1 + (n % 25)), status: "Fulfilled", trackingNo: `AWB${n}`, paymentType: "COD", amount: 1200, pinCode: "560001", ...over },
+    data: { shop: SHOP, shopifyOrderId: `dh${++n}`, orderName: `#DH${n}`, orderDate: new Date(2026, 10, 1 + (n % 25)), status: "Fulfilled", trackingNo: `AWB${n}`, trackingCompany: "Delhivery", paymentType: "COD", amount: 1200, pinCode: "560001", ...over },
   });
 
 test("Delhivery fetch: a COD order gets its forward charge, the token goes in the header only, the weight comes from Shopify", async () => {
@@ -249,7 +249,7 @@ test("Google Sheet: Delivery Charges (column AA) holds the Delhivery charge, for
   assert.deepEqual([rto[26], rto[31], rto[32], rto[28]], [105, 55, 50, -105], "an RTO order: charges both ways, and the loss is those charges");
   assert.equal(rowToValues({ ...base, status: "RTO", freightForward: 55, freightRto: 50 }, 0, "replace")[26], 50);
   assert.equal(rowToValues({ ...base, deliveryCharges: 90 })[26], 90, "a typed charge wins");
-  assert.equal(rowToValues({ ...base, freightForward: null })[26], 40, "no Delhivery data: Shopify's shipping line, as before");
+  assert.equal(rowToValues({ ...base, freightForward: null })[26], "", "no Delhivery data: empty (the shipping line the customer paid is not a cost)");
   const items = JSON.stringify([{ name: "A", quantity: 1, unitPrice: 500, sku: null }, { name: "B", quantity: 1, unitPrice: 500, sku: null }]);
   const rows = sheetRows({ ...base, items });
   assert.deepEqual([rows[1][26], rows[1][31], rows[1][32]], ["", "", ""], "the charge is on the first item row only, so a sum is right");
@@ -301,15 +301,40 @@ test("Delivery Charges card numbers: Delhivery forward / RTO, typed and Shopify'
   await order({ status: "Delivered", freightForward: 60 }); // Delhivery forward
   await order({ status: "RTO", freightForward: 55, freightRto: 50 }); // RTO: 55 forward + 50 return
   await order({ status: "Fulfilled", deliveryCharges: 80, freightForward: 60 }); // typed
-  await order({ status: "Delivered", shippingCharge: 40 }); // only Shopify's shipping line
+  await order({ status: "Delivered", shippingCharge: 40 }); // only Shopify's shipping line: not a cost, so missing
   await order({ status: "Fulfilled" }); // nothing yet: missing
   await order({ status: "Cancelled", freightForward: 99 }); // cancelled: not counted
   await order({ status: "Unfulfilled", trackingNo: null, awb: null }); // not dispatched: not counted
   const d = await deliverySummary({ shop: SHOP });
   assert.deepEqual(
     { total: d.total, forward: d.forward, rto: d.rto, typed: d.typed, shopify: d.shopify, orders: d.orders, withCharge: d.withCharge, missing: d.missing, rtoOrders: d.rtoOrders },
-    { total: 285, forward: 115, rto: 50, typed: 80, shopify: 40, orders: 5, withCharge: 4, missing: 1, rtoOrders: 1 },
+    { total: 245, forward: 115, rto: 50, typed: 80, shopify: 0, orders: 5, withCharge: 3, missing: 2, rtoOrders: 1 },
   );
-  assert.equal(d.average, 71.25);
+  assert.equal(d.average, 81.67);
   assert.equal(d.forward + d.rto + d.typed + d.shopify, d.total, "the parts add up to the total");
+});
+
+test("Delhivery charges are fetched only for parcels sent with Delhivery; a charge wrongly stored on another courier's order is removed, a typed one stays", async () => {
+  const s: any = await loadApp("/app/lib/delhivery.server.ts");
+  await prisma.orderSheet.deleteMany({ where: { shop: SHOP } });
+  const dl = await order({ trackingCompany: "Delhivery" });
+  const dl2 = await order({ trackingCompany: "DELHIVERY Surface" });
+  const bd = await order({ trackingCompany: "Blue Dart" });
+  const other = await order({ trackingCompany: "Other" });
+  const none = await order({ trackingCompany: null });
+  const stale = await order({ trackingCompany: "DTDC", freightForward: 77, freightRto: 20, freightAt: new Date(), freightNote: "zone D1" }); // fetched by the old version
+  const typed = await order({ trackingCompany: "DTDC", deliveryCharges: 90, freightForward: 77 });
+  const d = fakeDelhivery((u) => goodAnswer(u));
+  const out = await s.processFreightQueue({ shop: SHOP, env: ENV, fetchFn: d.fetchFn, run: weights([{ q: 1, g: 200 }]), sleep: noSleep });
+  assert.equal(out.updated, 2, "only the two Delhivery parcels");
+  const got = async (r: any) => prisma.orderSheet.findUniqueOrThrow({ where: { id: r.id } });
+  assert.notEqual((await got(dl)).freightForward, null);
+  assert.notEqual((await got(dl2)).freightForward, null);
+  for (const r of [bd, other, none]) assert.equal((await got(r)).freightForward, null);
+  const st = await got(stale);
+  assert.deepEqual([st.freightForward, st.freightRto, st.freightNote], [null, null, null], "the wrong stored charge is removed");
+  const ty = await got(typed);
+  assert.equal(ty.deliveryCharges, 90, "what a person typed is never touched");
+  assert.equal(ty.freightForward, null);
+  assert.equal(await s.freightPending(SHOP), 0, "other couriers are not waiting for a charge");
 });
