@@ -14,7 +14,10 @@ after(async () => {
 test("profit / loss: amount - landing price - delivery charges", () => {
   assert.equal(profitLoss({ status: "Delivered", amount: 2998, landingPrice: 2000, deliveryCharges: 40 }), 958);
   assert.equal(profitLoss({ status: "Fulfilled", amount: 1000, landingPrice: 900, deliveryCharges: 150 }), -50, "a loss is negative");
-  assert.equal(profitLoss({ status: "Unfulfilled", amount: 1000, landingPrice: 900, deliveryCharges: null }), 100, "no delivery charge yet counts as 0");
+  assert.equal(profitLoss({ status: "Unfulfilled", amount: 1000, landingPrice: 900, deliveryCharges: null }), 100, "not sent yet: no delivery charge yet counts as 0");
+  assert.equal(profitLoss({ status: "Delivered", amount: 1000, landingPrice: 900, deliveryCharges: null }), null, "sent, delivery charge unknown: no profit that is too high");
+  assert.equal(profitLoss({ status: "Fulfilled", amount: 1000, landingPrice: 900, deliveryCharges: null }), null);
+  assert.equal(profitLoss({ status: "Delivered", amount: 1000, landingPrice: 900, deliveryCharges: 0 }), 100, "a typed 0 is a known charge");
   assert.equal(profitLoss({ status: "Delivered", amount: 999.99, landingPrice: 500.5, deliveryCharges: 40.25 }), 459.24, "rounded to paise");
   assert.equal(profitLoss({ status: "Delivered", amount: 500, landingPrice: 500, deliveryCharges: 0 }), 0);
 });
@@ -45,15 +48,15 @@ test("Order Update page data: Landing Price and Profit / Loss per order; a typed
   const order = (over: Record<string, unknown>) =>
     prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: `pl${++n}`, orderName: `#PL${n}`, orderDate: new Date(), ...over } });
   await order({ status: "Delivered", amount: 3000, landingPrice: 2000, deliveryCharges: 100 }); // +900
-  await order({ status: "Delivered", amount: 3000, landingPrice: 2000, shippingCharge: 60 }); // the shipping line the customer paid is not a cost: no delivery charge, +1000
+  await order({ status: "Delivered", amount: 3000, landingPrice: 2000, shippingCharge: 60 }); // the shipping line the customer paid is not a cost: no delivery charge known, so no profit is shown yet
   await order({ status: "RTO", amount: 3000, landingPrice: 2000, deliveryCharges: 100 }); // -100
   await order({ status: "Cancelled", amount: 3000, landingPrice: 2000, deliveryCharges: 100 }); // empty
   await order({ status: "Delivered", amount: 3000, deliveryCharges: 100 }); // no landing price: empty
-  const { rows } = await loadOrderSheet(SHOP, new URL("http://localhost/app/order-sheet"));
+  const { rows } = await loadOrderSheet(SHOP, new URL("http://localhost/app/order-sheet?tab=sheet"));
   const by = (name: string) => rows.find((r) => r.v.orderName === name)!.v;
   assert.equal(by("#PL1").profitLoss, 900);
   assert.equal(by("#PL1").landingPrice, 2000);
-  assert.equal(by("#PL2").profitLoss, 1000);
+  assert.equal(by("#PL2").profitLoss, null);
   assert.equal(by("#PL3").profitLoss, -100);
   assert.equal(by("#PL4").profitLoss, null);
   assert.equal(by("#PL5").profitLoss, null);
@@ -132,7 +135,7 @@ test("Order Update page data: each order carries its items, a Shopify order with
   const { loadOrderSheet } = await import("../app/lib/order-sheet-data.server.ts");
   await prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: "it1", orderName: "#IT1", orderDate: new Date(), status: "Delivered", amount: 500, items: JSON.stringify([{ name: "A", quantity: 1, unitPrice: 100, sku: null }, { name: "B", quantity: 2, unitPrice: 200, sku: null }]) } });
   await prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: "it2", orderName: "#IT2", orderDate: new Date(), status: "Delivered", amount: 500, productName: "Joined", qty: 3 } });
-  const { rows } = await loadOrderSheet(SHOP, new URL("http://localhost/app/order-sheet"));
+  const { rows } = await loadOrderSheet(SHOP, new URL("http://localhost/app/order-sheet?tab=sheet"));
   const one = rows.find((r) => r.v.orderName === "#IT1")!;
   assert.deepEqual(one.items.map((i) => [i.name, i.quantity, i.unitPrice]), [["A", 1, 100], ["B", 2, 200]]);
   assert.equal(rows.find((r) => r.v.orderName === "#IT2")!.items.length, 0, "no stored items: the page shows one row from the joined name");

@@ -259,6 +259,11 @@ model OrderSheet {
   freightWeightG    Int?
   freightAt         DateTime?
   freightNote       String?
+  // Delhivery's own tracking status (e.g. "In Transit", "Delivered", "RTO"). courierRto = Delhivery says the parcel is being / was returned to origin:
+  // such an order is RTO whatever Shopify says (a sync never turns it back into Delivered). courierCheckedAt = last time Delhivery was asked.
+  courierStatus     String?
+  courierRto        Boolean  @default(false)
+  courierCheckedAt  DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

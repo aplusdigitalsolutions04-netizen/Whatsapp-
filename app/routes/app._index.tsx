@@ -78,7 +78,7 @@ function Kpi({ icon: Icon, label, value, foot, hue }: { icon: LucideIcon; label:
   );
 }
 
-const STATUS_COLOR: Record<string, string> = { Unfulfilled: "#e0963a", Fulfilled: "#5b9a63", Delivered: "#3f7fa8", Cancelled: "#c4584d", RTO: "#8a5a9a" };
+const STATUS_COLOR: Record<string, string> = { Unfulfilled: "#e0963a", Fulfilled: "#5b9a63", Delivered: "#3f7fa8", Cancelled: "#c4584d", RTO: "#e5322d" };
 const PAY_COLOR = ["#80664f", "#a58e78", "#d8c7b2", "#c2a98c"];
 
 const GUIDE: { to: string; icon: LucideIcon; title: string; text: string }[] = [

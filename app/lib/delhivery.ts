@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 // Delhivery (B2C) freight, pure parts (no network, no database): the settings from the environment, the request for the charges estimator,
 // how its answer is read, and which number counts as the order's "Delivery Charges". Tested on their own.
 
@@ -156,4 +157,38 @@ export function deliveryCharge(r: ChargeRow, rtoMode: RtoMode = "sum"): Delivery
     return fwd === null ? { value: null, source: "" } : { value: fwd, source: "delhivery" };
   }
   return { value: null, source: "" };
+}
+
+// ---------- tracking status (RTO detection) ----------
+
+export type CourierState = { awb: string; status: string; statusType: string; rto: boolean };
+
+/** Tracking request for up to 50 waybills at once: GET <base>/api/v1/packages/json/?waybill=A,B,C (header: Authorization: Token ...). */
+export const trackUrl = (cfg: Pick<DelhiveryConfig, "base">, awbs: string[]) => `${cfg.base}/api/v1/packages/json/?waybill=${awbs.map(encodeURIComponent).join(",")}`;
+
+/**
+ * Is this Delhivery status a return to origin? Delhivery calls it "RTO" (also "RTO-Delivered", "RTO In Transit", "Returned", "Return to origin")
+ * and uses status type RT for a parcel on its way back. A customer-initiated reverse pickup ("RVP") is not an RTO.
+ */
+export function isRtoStatus(status: string | null | undefined, statusType?: string | null): boolean {
+  const s = String(status ?? "");
+  if (/rvp|reverse/i.test(s)) return false;
+  return /(^|[^a-z])rto([^a-z]|$)|return(ed)?( to)? ?(origin|shipper|seller)?/i.test(s) || String(statusType ?? "").toUpperCase() === "RT";
+}
+
+/** Reads Delhivery's tracking answer: one entry per waybill it knows. Anything unreadable gives an empty list. */
+export function parseTracking(json: unknown): CourierState[] {
+  const data = (json as { ShipmentData?: unknown } | null)?.ShipmentData;
+  if (!Array.isArray(data)) return [];
+  const out: CourierState[] = [];
+  for (const d of data as { Shipment?: Record<string, any> }[]) {
+    const sh = d?.Shipment;
+    const awb = String(sh?.AWB ?? sh?.Waybill ?? "").trim();
+    const st = sh?.Status ?? {};
+    const status = String(st.Status ?? "").trim();
+    if (!awb || !status) continue;
+    const statusType = String(st.StatusType ?? "").trim();
+    out.push({ awb, status, statusType, rto: isRtoStatus(status, statusType) });
+  }
+  return out;
 }

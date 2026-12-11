@@ -17,7 +17,7 @@ function run(payload: unknown) {
     },
   });
   const sheet: any = {
-    getRange: (...a: unknown[]) => (writes.ranges.push(a), (last = a), range), setFrozenRows() {}, getLastRow: () => 1, getConditionalFormatRules: () => [1], getMaxRows: () => 10,
+    getRange: (...a: unknown[]) => (writes.ranges.push(a), (last = a), range), setFrozenRows() {}, setFrozenColumns() {}, getLastRow: () => 1, getConditionalFormatRules: () => [1], getMaxRows: () => 10,
     setConditionalFormatRules() {}, autoResizeColumns() {},
   };
   const book: any = { getName: () => "My Orders", getUrl: () => "https://docs.google.com/spreadsheets/d/ABCDEFGHIJKLMNOPQRSTUV/edit", getSheetByName: () => sheet, insertSheet: () => sheet };

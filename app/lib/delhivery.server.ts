@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import prisma from "../db.server";
-import { delhiveryConfig, estimateUrl, freightPlan, orderWeightG, parseEstimate, type DelhiveryConfig, type EstimateRequest } from "./delhivery";
+import { delhiveryConfig, estimateUrl, freightPlan, orderWeightG, parseEstimate, parseTracking, trackUrl, type DelhiveryConfig, type EstimateRequest } from "./delhivery";
 import { logEvent } from "./log.server";
 import { scheduleSheetPush } from "./google-sheets.server";
 import { gql, type GqlRunner } from "./shopify-data.server";
@@ -183,8 +183,84 @@ export async function resetFreight(shop: string): Promise<number> {
   return r.count;
 }
 
+// ---------- Delhivery's own tracking status: an order Delhivery returns to origin is RTO ----------
+
+const TRACK_BATCH = 25;
+const TRACK_RECHECK_MS = 2 * 3_600_000; // a parcel still on its way is asked again after 2 hours
+const trackWorker = (g as unknown as { __delhiveryTrack?: { running: boolean } }).__delhiveryTrack ??= { running: false };
+
+/**
+ * Orders sent with Delhivery that are not yet known to be RTO: dispatched (Fulfilled) ones are asked every 2 hours, and an order Shopify calls
+ * Delivered is asked once (it may be an RTO that the courier closed as delivered). Delhivery's answer "Delivered" is final.
+ */
+function trackDueWhere(now: Date, hours = TRACK_RECHECK_MS) {
+  return {
+    isManual: false,
+    courierRto: false,
+    status: { in: ["Fulfilled", "Delivered"] },
+    ...IS_DELHIVERY,
+    AND: [
+      { OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
+      { OR: [{ courierCheckedAt: null }, { status: "Fulfilled", courierStatus: { not: "Delivered" }, courierCheckedAt: { lt: new Date(now.getTime() - hours) } }] },
+    ],
+  };
+}
+
+/** One round: asks Delhivery for the status of up to 25 parcels and marks the returned ones RTO. Never throws. */
+export async function processTrackingQueue(deps: Deps = {}): Promise<{ checked: number; rto: number; failed: number; configured: boolean }> {
+  const out = { checked: 0, rto: 0, failed: 0, configured: true };
+  const c = delhiveryConfig(deps.env ?? process.env);
+  if (!c.ok) return { ...out, configured: false };
+  if (trackWorker.running) return out;
+  trackWorker.running = true;
+  try {
+    const rows = await prisma.orderSheet.findMany({ where: { ...(trackDueWhere(new Date()) as any), ...(deps.shop ? { shop: deps.shop } : {}) }, orderBy: { orderDate: "desc" }, take: TRACK_BATCH });
+    if (!rows.length) return out;
+    const awbOf = (r: { awb: string | null; trackingNo: string | null }) => String(r.awb ?? r.trackingNo ?? "").trim();
+    const awbs = [...new Set(rows.map(awbOf).filter((a) => /^[A-Za-z0-9-]{6,30}$/.test(a)))];
+    const now = new Date();
+    const found = new Map<string, ReturnType<typeof parseTracking>[number]>();
+    if (awbs.length) {
+      try {
+        const res = await (deps.fetchFn ?? fetch)(trackUrl(c.cfg, awbs), { headers: { Authorization: `Token ${c.cfg.token}`, Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+        if (!res.ok) throw new Error(`Delhivery answered HTTP ${res.status}`);
+        for (const s of parseTracking(await res.json())) found.set(s.awb, s);
+      } catch (e) {
+        out.failed = rows.length;
+        await logEvent({ shop: rows[0].shop, source: "shopify", level: "error", event: "delhivery_track_failed", detail: (e as Error).message.slice(0, 200) });
+        // try again later, not in a tight loop
+        await prisma.orderSheet.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { courierCheckedAt: now } });
+        return out;
+      }
+    }
+    const shops = new Set<string>();
+    for (const r of rows) {
+      const s = found.get(awbOf(r));
+      out.checked++;
+      if (!s) {
+        await prisma.orderSheet.update({ where: { id: r.id }, data: { courierCheckedAt: now } });
+        continue;
+      }
+      const data: Record<string, unknown> = { courierStatus: s.rto ? s.status : s.status.toLowerCase() === "delivered" ? "Delivered" : s.status, courierCheckedAt: now };
+      if (s.rto) {
+        Object.assign(data, { courierRto: true, status: "RTO", remarks: `RTO (${s.status})`, freightAt: null });
+        out.rto++;
+        shops.add(r.shop);
+      }
+      await prisma.orderSheet.update({ where: { id: r.id }, data });
+    }
+    for (const sh of shops) scheduleSheetPush(sh);
+  } finally {
+    trackWorker.running = false;
+  }
+  return out;
+}
+
 export function startDelhiveryWorker() {
   if (worker.timer) return;
-  worker.timer = setInterval(() => void processFreightQueue().catch(() => undefined), TICK_MS);
+  worker.timer = setInterval(() => {
+    void processFreightQueue().catch(() => undefined);
+    void processTrackingQueue().catch(() => undefined);
+  }, TICK_MS);
   worker.timer.unref?.();
 }

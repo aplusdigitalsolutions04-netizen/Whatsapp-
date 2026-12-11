@@ -137,7 +137,7 @@ export function counterFormulas(): string[] {
 }
 
 /** Counter card colours, same palette as the status row colours. */
-export const COUNTER_COLORS = ["#EDE5D8", "#DCECF5", "#FDEED6", "#F7D9D5", "#EADCEE"] as const;
+export const COUNTER_COLORS = ["#EDE5D8", "#DCECF5", "#FDEED6", "#F7D9D5", "#FF6A5A"] as const;
 
 /** 7-day counters sit to the right of the all-time ones, rows 1-3: a date label, the five names, the five numbers. */
 export const WEEKLY_WEEKS = 4;
@@ -220,6 +220,7 @@ export function appsScriptCode(token: string): string {
     "    sh.getRange(4, 1, 1, cols).setNumberFormat('@').setValues([d.headers])",
     "      .setFontWeight('bold').setBackground('#EDE5D8').setFontColor('#38291F');",
     "    sh.setFrozenRows(4);",
+    "    sh.setFrozenColumns(3); // Call Date, Employee Name, Order ID stay visible when scrolling sideways",
     "",
     "    // Orders",
     "    var last = sh.getLastRow();",
@@ -240,7 +241,7 @@ export function appsScriptCode(token: string): string {
     "",
     "function addColours(sh, cols) {",
     "  var range = sh.getRange(5, 1, Math.max(sh.getMaxRows() - 4, 1), cols);",
-    "  var defs = [['^Cancelled', '#F7D9D5'], ['^RTO', '#EADCEE'], ['^Delivered', '#DCECF5'],",
+    "  var defs = [['^Cancelled', '#F7D9D5'], ['^RTO', '#FF6A5A'], ['^Delivered', '#DCECF5'],",
     "              ['^Fulfilled', '#E4F2E1'], ['^(Unfulfilled|Partially|On hold|Scheduled)', '#FDEED6']];",
     "  var rules = defs.map(function (x) {",
     "    return SpreadsheetApp.newConditionalFormatRule()",

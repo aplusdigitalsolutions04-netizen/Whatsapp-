@@ -19,6 +19,12 @@ export async function upsertOrder(shop: string, m: MappedOrder): Promise<"create
   } catch (e) {
     if ((e as { code?: string }).code !== "P2002") throw e; // anything but "already exists" is a real failure
   }
+  // Delhivery said this parcel is returned to origin: Shopify (which often shows it as Delivered) must not turn it back.
+  const known = await prisma.orderSheet.findUnique({ where: { shop_shopifyOrderId: { shop, shopifyOrderId } }, select: { courierRto: true, courierStatus: true } });
+  if (known?.courierRto && data.status !== "Cancelled") {
+    data.status = "RTO";
+    data.remarks = `RTO (${known.courierStatus ?? "Delhivery"})`;
+  }
   const r = await prisma.orderSheet.updateMany({ where: { shop, shopifyOrderId, ...stale }, data });
   return r.count ? "updated" : "skipped";
 }

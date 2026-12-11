@@ -44,8 +44,10 @@ export async function deliverySummary(where: Record<string, unknown>) {
   return { ...out, total: r2(out.total), forward: r2(out.forward), rto: r2(out.rto), typed: r2(out.typed), shopify: r2(out.shopify), average: out.withCharge ? r2(out.total / out.withCharge) : 0 };
 }
 
-/** Everything the Order Update page needs: rows, counters, the counters by period, filters. */
-export async function loadOrderSheet(shop: string, url: URL) {
+const EXPORT_MAX = 20_000;
+
+/** What the address asks for: search, status, dates. `base` is the same without the status (the counters ignore it). */
+function parseSheetUrl(shop: string, url: URL) {
   const q = (url.searchParams.get("q") ?? "").trim().slice(0, 60);
   const status = SHEET_STATUSES.includes(url.searchParams.get("status") as SheetStatus) ? (url.searchParams.get("status") as SheetStatus) : "";
   const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
@@ -53,6 +55,7 @@ export async function loadOrderSheet(shop: string, url: URL) {
   const from = parseDay(url.searchParams.get("from"));
   const to = parseDay(url.searchParams.get("to"));
 
+  const tab = url.searchParams.get("tab") === "sheet" ? "sheet" : "overview";
   const base: Record<string, unknown> = { shop };
   // an optional date range (set by clicking a period below): orders placed from the first day to the end of the last day
   if (from || to) base.orderDate = { ...(from ? { gte: from } : {}), ...(to ? { lt: addPeriod(to, "day") } : {}) };
@@ -60,9 +63,26 @@ export async function loadOrderSheet(shop: string, url: URL) {
     base.OR = ["orderName", "customerName", "primaryMobile", "altMobile", "productName", "awb", "trackingNo", "employeeName", "city"].map((f) => ({ [f]: { contains: q } }));
   }
   const where = status ? { ...base, status } : base;
+  return { q, status, page, kind, from, to, tab, base, where };
+}
+
+const orderBy = [{ orderDate: "desc" as const }, { createdAt: "desc" as const }];
+
+/** The orders the address asks for, as the CSV download needs them: all pages (up to 20,000 orders) or just the page on screen. */
+export async function exportOrderSheet(shop: string, url: URL, scope: "all" | "page") {
+  const { where, page } = parseSheetUrl(shop, url);
+  const total = await prisma.orderSheet.count({ where });
+  const rows = await prisma.orderSheet.findMany({ where, orderBy, take: scope === "page" ? PAGE_SIZE : EXPORT_MAX, skip: scope === "page" ? (page - 1) * PAGE_SIZE : 0 });
+  return { total, truncated: scope === "all" && total > EXPORT_MAX, rows: rows.map(toSheetRow) };
+}
+
+/** Everything the Order Update page needs: rows, counters, the counters by period, filters. */
+export async function loadOrderSheet(shop: string, url: URL) {
+  const { q, status, page, kind, from, to, tab, base, where } = parseSheetUrl(shop, url);
 
   const [rows, listed, counts, sync, everything, gs, windowOrders, delivery] = await Promise.all([
-    prisma.orderSheet.findMany({ where, orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }], take: PAGE_SIZE, skip: (page - 1) * PAGE_SIZE }),
+    // the table rows are only needed on the Sheet tab
+    tab === "sheet" ? prisma.orderSheet.findMany({ where, orderBy, take: PAGE_SIZE, skip: (page - 1) * PAGE_SIZE }) : Promise.resolve([]),
     prisma.orderSheet.count({ where }),
     statusCounts(base),
     prisma.orderSyncState.findUnique({ where: { shop } }),
@@ -72,9 +92,8 @@ export async function loadOrderSheet(shop: string, url: URL) {
     deliverySummary(where),
   ]);
 
-  const iso = (d: Date | null) => (d ? d.toISOString() : null);
   return {
-    kind, from: from ? dayParam(from) : "", to: to ? dayParam(to) : "",
+    tab, kind, from: from ? dayParam(from) : "", to: to ? dayParam(to) : "",
     periods: bucketOrders(windowOrders, kind, PERIOD_COUNT[kind]).map((r) => ({
       key: r.key, label: r.label, current: r.current, total: r.total, Delivered: r.Delivered, Unfulfilled: r.Unfulfilled, Fulfilled: r.Fulfilled,
       Cancelled: r.Cancelled, RTO: r.RTO, from: dayParam(r.start), to: dayParam(addPeriod(r.end, "day", -1)),
@@ -85,7 +104,15 @@ export async function loadOrderSheet(shop: string, url: URL) {
       lastPushAt: iso(gs.lastPushAt), rows: gs.lastPushRows, lastError: gs.lastError,
     },
     sync: sync && { lastSyncAt: iso(sync.lastSyncAt), lastFullSyncAt: iso(sync.lastFullSyncAt), lastError: sync.lastError, lastCount: sync.lastCount },
-    rows: rows.map((r) => ({
+    rows: rows.map(toSheetRow),
+  };
+}
+
+const iso = (d: Date | null) => (d ? d.toISOString() : null);
+
+/** One order row as the sheet shows it (and the CSV exports it). */
+function toSheetRow(r: Awaited<ReturnType<typeof prisma.orderSheet.findMany>>[number]) {
+  return {
       id: r.id, isManual: r.isManual, status: r.status,
       // one table row per item; an order without stored items (hand-added row, or not read yet) is one row
       items: parseItems(r.items),
@@ -104,7 +131,5 @@ export async function loadOrderSheet(shop: string, url: URL) {
         // filled in by the app: amount - landing price - delivery charges (RTO: minus the delivery charges only; see lib/profit.ts)
         profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: charge(r).value }),
       } as Record<string, string | number | null>,
-    })),
   };
 }
-

@@ -116,7 +116,7 @@ async function ensureTabs(token: string, id: string) {
 /** One-time look and feel: counter cards, header style, frozen rows, status colours that follow the Remarks column. */
 async function format(token: string, id: string, dataId: number, oldRules: number) {
   const rules: [string, string][] = [
-    ["^Cancelled", "#F7D9D5"], ["^RTO", "#EADCEE"], ["^Delivered", "#DCECF5"], ["^Fulfilled", "#E4F2E1"],
+    ["^Cancelled", "#F7D9D5"], ["^RTO", "#FF6A5A"], ["^Delivered", "#DCECF5"], ["^Fulfilled", "#E4F2E1"],
     ["^(Unfulfilled|Partially|On hold|Scheduled)", "#FDEED6"],
   ];
   const range = { sheetId: dataId, startRowIndex: FIRST_DATA_ROW - 1, startColumnIndex: 0, endColumnIndex: 33 };
@@ -140,7 +140,7 @@ async function format(token: string, id: string, dataId: number, oldRules: numbe
       requests: [
         // drop rules from an older layout so colours never land on the wrong rows
         ...Array.from({ length: oldRules }, () => ({ deleteConditionalFormatRule: { sheetId: dataId, index: 0 } })),
-        { updateSheetProperties: { properties: { sheetId: dataId, gridProperties: { frozenRowCount: HEADER_ROW } }, fields: "gridProperties.frozenRowCount" } },
+        { updateSheetProperties: { properties: { sheetId: dataId, gridProperties: { frozenRowCount: HEADER_ROW, frozenColumnCount: 3 } }, fields: "gridProperties.frozenRowCount,gridProperties.frozenColumnCount" } },
         { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 1, endColumnIndex: 5 }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 10, foregroundColor: rgb("#66584C") } } }, fields: "userEnteredFormat.textFormat" } },
         { repeatCell: { range: { sheetId: dataId, startRowIndex: 1, endRowIndex: 2, endColumnIndex: 5 }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 18, foregroundColor: rgb("#38291F") }, horizontalAlignment: "LEFT" } }, fields: "userEnteredFormat(textFormat,horizontalAlignment)" } },
         ...COUNTER_COLORS.map((c, i) => ({ repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 2, startColumnIndex: i, endColumnIndex: i + 1 }, cell: { userEnteredFormat: { backgroundColor: rgb(c) } }, fields: "userEnteredFormat.backgroundColor" } })),

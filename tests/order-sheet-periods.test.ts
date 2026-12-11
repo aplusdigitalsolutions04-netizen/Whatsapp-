@@ -49,7 +49,7 @@ test("Order Update: counters by day, week, month and year, and the date filter",
   // clicking a week lists only that week's orders and its counters
   const cur = weekly.periods[0];
   assert.equal(cur.from, dayParam(thisMonday));
-  const filtered = await loadOrderSheet(SHOP, url(`?from=${cur.from}&to=${cur.to}`));
+  const filtered = await loadOrderSheet(SHOP, url(`?tab=sheet&from=${cur.from}&to=${cur.to}`));
   assert.equal(filtered.listed, 2);
   assert.equal(filtered.counts.total, 2);
   assert.equal(filtered.counts.Delivered, 1);

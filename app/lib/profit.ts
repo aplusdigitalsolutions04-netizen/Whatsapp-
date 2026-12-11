@@ -4,6 +4,8 @@
 //   RTO (returned): a loss of the delivery charges only (the goods came back, the courier still has to be paid)
 //   Cancelled    : nothing (no goods left, no courier): empty
 //   Landing price not filled in yet (normal order): empty, so a wrong profit is never shown
+//   Sent (Fulfilled / Delivered) but the delivery charge is not known yet (courier charge not fetched, or another courier and nobody typed it): empty.
+//     Counting it as 0 would show a profit that is too high. Only an order not sent yet (Unfulfilled) counts a missing delivery charge as 0.
 
 export type ProfitInput = {
   status: string | null | undefined;
@@ -25,6 +27,7 @@ export function profitLoss(i: ProfitInput): number | null {
   const amount = num(i.amount);
   const landing = num(i.landingPrice);
   if (amount === null || landing === null) return null;
+  if (delivery === null && (status === "Fulfilled" || status === "Delivered")) return null;
   return round2(amount - landing - (delivery ?? 0));
 }
 

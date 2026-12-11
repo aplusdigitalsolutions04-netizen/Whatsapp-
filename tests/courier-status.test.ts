@@ -1,0 +1,96 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import prisma from "../app/db.server.ts";
+import { isRtoStatus, parseTracking, trackUrl } from "../app/lib/delhivery.ts";
+import { mapShopifyOrder } from "../app/lib/order-map.ts";
+import { upsertOrder } from "../app/lib/order-store.server.ts";
+import { closeApp, loadApp } from "./helpers/load-app.ts";
+
+const SHOP = "courier-test.invalid"; // isolated shop; its rows are removed afterwards
+after(async () => {
+  await prisma.orderSheet.deleteMany({ where: { shop: SHOP } });
+  await prisma.$disconnect();
+  await closeApp();
+});
+const ENV = { DELHIVERY_API_TOKEN: "tok-secret-1234", DELHIVERY_ORIGIN_PIN: "110001" };
+
+test("Delhivery status: RTO, returned and return-to-origin count as RTO; delivered, in transit and reverse pickups do not", () => {
+  for (const s of ["RTO", "RTO-Delivered", "RTO In Transit", "Returned", "Return to Origin", "rto initiated"]) assert.equal(isRtoStatus(s), true, s);
+  assert.equal(isRtoStatus("In Transit", "RT"), true, "status type RT is the way back");
+  for (const s of ["Delivered", "In Transit", "Out for Delivery", "Dispatched", "Pending", "RVP Picked Up", "Reverse In Transit"]) assert.equal(isRtoStatus(s, "UD"), false, s);
+});
+
+test("Delhivery tracking answer is read per waybill; junk gives an empty list", () => {
+  const json = { ShipmentData: [{ Shipment: { AWB: "A1234567", Status: { Status: "RTO", StatusType: "DL" } } }, { Shipment: { AWB: "B1234567", Status: { Status: "Delivered", StatusType: "DL" } } }, { Shipment: {} }] };
+  assert.deepEqual(parseTracking(json).map((x) => [x.awb, x.rto]), [["A1234567", true], ["B1234567", false]]);
+  assert.deepEqual(parseTracking(null), []);
+  assert.deepEqual(parseTracking({ ShipmentData: "x" }), []);
+  assert.equal(trackUrl({ base: "https://track.delhivery.com" }, ["A1", "B2"]), "https://track.delhivery.com/api/v1/packages/json/?waybill=A1,B2");
+});
+
+test("tracking round: Delhivery says RTO -> the order becomes RTO although Shopify says delivered; a Sync does not undo it; delivered parcels are asked once", async () => {
+  const s: any = await loadApp("/app/lib/delhivery.server.ts");
+  const mk = (id: string, awb: string, status = "Delivered") =>
+    prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: id, orderName: `#${id}`, orderDate: new Date(), status, remarks: status, trackingNo: awb, trackingCompany: "Delhivery" } });
+  const rtoRow = await mk("c1", "AWBRTO0001");
+  const okRow = await mk("c2", "AWBDLV0002");
+  const other = await prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: "c3", orderName: "#c3", orderDate: new Date(), status: "Delivered", trackingNo: "XPRESS0003", trackingCompany: "Xpressbees" } });
+
+  const calls: string[] = [];
+  const fetchFn = (async (u: string) => {
+    calls.push(String(u));
+    return { ok: true, status: 200, json: async () => ({ ShipmentData: [{ Shipment: { AWB: "AWBRTO0001", Status: { Status: "RTO", StatusType: "DL" } } }, { Shipment: { AWB: "AWBDLV0002", Status: { Status: "Delivered", StatusType: "DL" } } }] }) };
+  }) as any;
+  assert.equal((await s.processTrackingQueue({ shop: SHOP, env: {}, fetchFn })).configured, false, "not set up: nothing happens");
+  const out = await s.processTrackingQueue({ shop: SHOP, env: ENV, fetchFn });
+  assert.deepEqual([out.checked, out.rto], [2, 1]);
+  assert.equal(calls.length, 1, "one request for both parcels");
+  assert.ok(!calls[0].includes("XPRESS"), "another courier's parcel is not asked");
+  const a = await prisma.orderSheet.findUniqueOrThrow({ where: { id: rtoRow.id } });
+  assert.deepEqual([a.status, a.courierRto, a.courierStatus, a.remarks], ["RTO", true, "RTO", "RTO (RTO)"]);
+  assert.equal((await prisma.orderSheet.findUniqueOrThrow({ where: { id: okRow.id } })).status, "Delivered");
+  assert.equal((await prisma.orderSheet.findUniqueOrThrow({ where: { id: other.id } })).courierCheckedAt, null);
+  const again = await s.processTrackingQueue({ shop: SHOP, env: ENV, fetchFn });
+  assert.equal(again.checked, 0, "nothing is asked twice");
+
+  // Shopify still says "delivered" on the next sync: the order stays RTO
+  const node: any = {
+    id: "gid://shopify/Order/c1", legacyResourceId: "c1", name: "#c1", createdAt: "2026-11-01T00:00:00Z", updatedAt: new Date(Date.now() + 60_000).toISOString(), tags: [],
+    displayFinancialStatus: "PAID", displayFulfillmentStatus: "FULFILLED", returnStatus: "NO_RETURN", fulfillments: [{ displayStatus: "DELIVERED", createdAt: "2026-11-02T00:00:00Z", trackingInfo: [{ company: "Delhivery", number: "AWBRTO0001" }] }],
+  };
+  assert.equal(mapShopifyOrder(node).status, "Delivered");
+  assert.equal(await upsertOrder(SHOP, mapShopifyOrder(node)), "updated");
+  assert.equal((await prisma.orderSheet.findUniqueOrThrow({ where: { id: rtoRow.id } })).status, "RTO");
+  // a cancellation still wins
+  await upsertOrder(SHOP, mapShopifyOrder({ ...node, updatedAt: new Date(Date.now() + 120_000).toISOString(), cancelledAt: "2026-11-05T00:00:00Z" }));
+  assert.equal((await prisma.orderSheet.findUniqueOrThrow({ where: { id: rtoRow.id } })).status, "Cancelled");
+});
+
+test("tracking round: a Delhivery error is logged and the orders wait instead of being asked again at once", async () => {
+  const s: any = await loadApp("/app/lib/delhivery.server.ts");
+  await prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: "c4", orderName: "#c4", orderDate: new Date(), status: "Fulfilled", trackingNo: "AWBERR0004", trackingCompany: "Delhivery" } });
+  const out = await s.processTrackingQueue({ shop: SHOP, env: ENV, fetchFn: (async () => ({ ok: false, status: 500, json: async () => ({}) })) as any });
+  assert.equal(out.failed, 1);
+  assert.equal((await s.processTrackingQueue({ shop: SHOP, env: ENV, fetchFn: (async () => { throw new Error("must not be called"); }) as any })).checked, 0);
+});
+
+test("CSV download data: the same search and status as the page, all pages or only the one on screen; the page offers the download", async () => {
+  const { exportOrderSheet }: any = await loadApp("/app/lib/order-sheet-data.server.ts");
+  for (let i = 0; i < 52; i++) await prisma.orderSheet.create({ data: { shop: SHOP, shopifyOrderId: `x${i}`, orderName: `#X${i}`, orderDate: new Date(Date.UTC(2026, 4, 1, 10, 0, i)), status: "Delivered", city: i % 2 ? "Pune" : "Delhi" } });
+  const url = (qs: string) => new URL(`http://x/?tab=sheet&q=%23X&${qs}`);
+  const all = await exportOrderSheet(SHOP, url(""), "all");
+  assert.deepEqual([all.total, all.rows.length, all.truncated], [52, 52, false]);
+  const page = await exportOrderSheet(SHOP, url(""), "page");
+  assert.equal(page.rows.length, 50, "one page of the sheet");
+  assert.equal((await exportOrderSheet(SHOP, url("page=2"), "page")).rows.length, 2);
+  assert.equal((await exportOrderSheet(SHOP, url("status=RTO"), "all")).rows.length, 0, "the status chosen on the page applies");
+
+  const { React, renderToString, createStaticHandler, createStaticRouter, StaticRouterProvider }: any = await loadApp("/tests/helpers/shim.ts");
+  const mod: any = await loadApp("/app/routes/app.order-sheet.tsx");
+  const { loadOrderSheet }: any = await loadApp("/app/lib/order-sheet-data.server.ts");
+  const handler = createStaticHandler([{ path: "/", Component: mod.default, loader: async () => ({ ...(await loadOrderSheet(SHOP, url(""))), delhivery: { configured: false, missing: [], pending: 0 }, script: "", tasks: [] }) }]);
+  const ctx: any = await handler.query(new Request("http://localhost/"));
+  const html: string = renderToString(React.createElement(StaticRouterProvider, { router: createStaticRouter(handler.dataRoutes, ctx), context: ctx }));
+  assert.ok(html.includes("Download CSV") && html.includes("Select all") && html.includes("Only this page"));
+});

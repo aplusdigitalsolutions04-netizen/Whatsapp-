@@ -1,12 +1,14 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Form, Link, useActionData, useFetcher, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { ExternalLink, Plus, RefreshCw, Sheet, X } from "lucide-react";
+import { Download, ExternalLink, Pin, PinOff, Plus, RefreshCw, Sheet, X } from "lucide-react";
 import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
 import { SHEET_STATUSES, type SheetStatus } from "../lib/order-map";
 import { profitTone } from "../lib/profit";
-import { loadOrderSheet } from "../lib/order-sheet-data.server";
+import { exportOrderSheet, loadOrderSheet } from "../lib/order-sheet-data.server";
+import { toCsv } from "../lib/seo/csv";
 import { encryptSecret } from "../lib/secret.server";
 import { appsScriptCode, isScriptUrl, parseServiceAccount, spreadsheetIdFrom } from "../lib/google-sheet-format";
 import { callScript, prepareSheet, pushOrders, scheduleSheetPush, scriptToken } from "../lib/google-sheets.server";
@@ -24,9 +26,9 @@ const FINAL = ["Confirmed", "Cancelled", "On Hold", "Reschedule", "Pending"];
 // Columns live in the exact order requested. `kind` drives the editor; `src` says who owns the value.
 type Col = { key: string; label: string; kind: "text" | "date" | "number" | "select" | "readonly" | "status"; opts?: string[]; src: "manual" | "shopify"; w?: number };
 const COLS: Col[] = [
+  { key: "orderName", label: "Order ID", kind: "text", src: "shopify", w: 90 },
   { key: "callDate", label: "Call Date", kind: "date", src: "manual", w: 118 },
   { key: "employeeName", label: "Employee Name", kind: "text", src: "manual", w: 130 },
-  { key: "orderName", label: "Order ID", kind: "text", src: "shopify", w: 90 },
   { key: "orderDate", label: "Order Date", kind: "date", src: "shopify", w: 118 },
   { key: "customerName", label: "Customer Name", kind: "text", src: "shopify", w: 150 },
   { key: "productName", label: "Item Name", kind: "text", src: "shopify", w: 240 },
@@ -139,6 +141,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const n = await resetFreight(shop);
     return { ok: true, message: `${n.toLocaleString()} orders will get their Delhivery charge again (10 every 10 seconds). Charges you typed are kept.` };
   }
+  if (intent === "export") {
+    // the same filters as the page (they are in the address); all pages, or just the page on screen
+    const data = await exportOrderSheet(shop, new URL(request.url), form.get("scope") === "page" ? "page" : "all");
+    return { ok: true, export: data };
+  }
   if (intent === "add") {
     await prisma.orderSheet.create({
       data: { shop, shopifyOrderId: `manual-${crypto.randomUUID()}`, isManual: true, orderDate: new Date(), callDate: new Date(), status: "Unfulfilled", remarks: "Unfulfilled" },
@@ -173,7 +180,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     let value: string | number | Date | null = raw || null;
     if (value && DATE_FIELDS.has(field)) {
       const d = new Date(`${raw}T12:00:00Z`);
-      if (Number.isNaN(d.getTime())) return { ok: false, message: "Invalid date." };
+      if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw) return { ok: false, message: "Invalid date." }; // 30 Feb must not roll over to 2 Mar
       value = d;
     } else if (value && NUM_FIELDS.has(field)) {
       const n = Number(raw);
@@ -244,9 +251,71 @@ export default function OrderSheet() {
   const busy = nav.state !== "idle";
   useAutoRefresh(d.tasks.some((t) => t.running) ? 1500 : 20000);
 
+  // Frozen (pinned) columns: always at the left, in sheet order; the choice is remembered in this browser. Order ID is frozen to begin with.
+  const [frozen, setFrozen] = useState<string[]>(["orderName"]);
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("os-frozen") ?? "null");
+      if (Array.isArray(v)) setFrozen(v.filter((k) => COLS.some((c) => c.key === k)));
+    } catch { /* keep the default */ }
+  }, []);
+  const toggleFreeze = (k: string) => setFrozen((cur) => {
+    const n = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+    try { localStorage.setItem("os-frozen", JSON.stringify(n)); } catch { /* private mode */ }
+    return n;
+  });
+  const { cols, left } = useMemo(() => {
+    const ordered = [...COLS.filter((c) => frozen.includes(c.key)), ...COLS.filter((c) => !frozen.includes(c.key))];
+    const offsets: Record<string, number> = {};
+    let acc = 0;
+    for (const c of ordered) if (frozen.includes(c.key)) { offsets[c.key] = acc; acc += c.w ?? 100; }
+    return { cols: ordered, left: offsets };
+  }, [frozen]);
+  const frozenStyle = (c: Col, z: number, top?: number): CSSProperties | undefined =>
+    c.key in left ? { position: "sticky", left: left[c.key], top, zIndex: z, width: c.w, minWidth: c.w, maxWidth: c.w } : undefined;
+
+  // CSV download: the person ticks the columns; "all" = every order the filters match (all pages), "page" = the rows on screen.
+  const exp = useFetcher<typeof action>();
+  const [expCols, setExpCols] = useState<string[]>(() => COLS.map((c) => c.key));
+  const [expScope, setExpScope] = useState<"all" | "page">("all");
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("os-export-cols") ?? "null");
+      if (Array.isArray(v)) setExpCols(v.filter((k) => COLS.some((c) => c.key === k)));
+    } catch { /* keep all */ }
+  }, []);
+  const pickCols = (next: string[]) => {
+    setExpCols(next);
+    try { localStorage.setItem("os-export-cols", JSON.stringify(next)); } catch { /* private mode */ }
+  };
+  const lastExport = useRef<unknown>(null);
+  useEffect(() => {
+    const data = exp.data;
+    const result = data && "export" in data ? data.export : null;
+    if (!result || lastExport.current === data) return;
+    lastExport.current = data;
+    const chosen = COLS.filter((c) => expCols.includes(c.key));
+    const cell = (c: Col, v: string | number | null | undefined) => (v == null ? "" : DATE_FIELDS.has(c.key) ? day(String(v)) : String(v));
+    const lines: string[][] = [chosen.map((c) => c.label)];
+    for (const r of result.rows) {
+      for (const it of r.items.length ? r.items : [null]) {
+        const v: Record<string, string | number | null> = it ? { ...r.v, productName: it.name, qty: it.quantity, unitPrice: it.unitPrice } : r.v;
+        lines.push(chosen.map((c) => cell(c, v[c.key])));
+      }
+    }
+    const url = URL.createObjectURL(new Blob([toCsv(lines)], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `order-sheet-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }, [exp.data, expCols]);
+
   const link = (patch: Record<string, string>) => {
-    const p = new URLSearchParams({ q: d.q, status: d.status, page: String(d.page), period: d.kind, from: d.from, to: d.to, ...patch });
-    for (const [k, v] of [...p]) if (!v || (k === "page" && v === "1") || (k === "period" && v === "week")) p.delete(k);
+    const p = new URLSearchParams({ q: d.q, status: d.status, page: String(d.page), period: d.kind, from: d.from, to: d.to, tab: d.tab, ...patch });
+    for (const [k, v] of [...p]) if (!v || (k === "page" && v === "1") || (k === "period" && v === "week") || (k === "tab" && v === "overview")) p.delete(k);
     return `?${p.toString()}`;
   };
   const cards: [string, number, string][] = [
@@ -291,6 +360,13 @@ export default function OrderSheet() {
       {d.sync?.lastError && <Banner tone="critical">Last sync failed: {d.sync.lastError}. Existing rows are untouched; it retries automatically every 5 minutes.</Banner>}
       {d.everything === 0 && !d.sync?.lastSyncAt && <Banner tone="info">First sync is running. Your Shopify orders will appear here in a moment.</Banner>}
 
+      <div className="os-tabs" role="tablist" aria-label="Order Update sections">
+        <Link role="tab" aria-selected={d.tab === "overview"} to={link({ tab: "overview", page: "1" })} className={d.tab === "overview" ? "on" : ""} preventScrollReset>Overview</Link>
+        <Link role="tab" aria-selected={d.tab === "sheet"} to={link({ tab: "sheet" })} className={d.tab === "sheet" ? "on" : ""} preventScrollReset>Sheet <span className="os-tab-n">{d.listed.toLocaleString()}</span></Link>
+      </div>
+
+      {d.tab === "overview" && (
+      <>
       <Card
         title="Google Sheet"
         action={d.gsheet ? <Badge tone={d.gsheet.lastError ? "critical" : "success"}>{d.gsheet.lastError ? "Needs attention" : "Connected"}</Badge> : <Badge tone="warning">Not connected</Badge>}
@@ -382,7 +458,7 @@ export default function OrderSheet() {
         <div className="d-kpis os-dc">
           <div className="d-kpi"><div className="d-kpi-label">Total delivery charges</div><div className="d-kpi-value">₹{d.delivery.total.toLocaleString("en-IN")}</div></div>
           <div className="d-kpi"><div className="d-kpi-label">Forward (to the customer)</div><div className="d-kpi-value">₹{d.delivery.forward.toLocaleString("en-IN")}</div></div>
-          <div className="d-kpi"><div className="d-kpi-label">RTO (return trip){d.delivery.rtoOrders ? ` · ${d.delivery.rtoOrders} orders` : ""}</div><div className="d-kpi-value" style={d.delivery.rto ? { color: "#9a2417" } : undefined}>₹{d.delivery.rto.toLocaleString("en-IN")}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">RTO (return trip){d.delivery.rtoOrders ? ` · ${d.delivery.rtoOrders} orders` : ""}</div><div className="d-kpi-value" style={d.delivery.rto ? { color: "#d92b22" } : undefined}>₹{d.delivery.rto.toLocaleString("en-IN")}</div></div>
           <div className="d-kpi"><div className="d-kpi-label">Average per order</div><div className="d-kpi-value">₹{d.delivery.average.toLocaleString("en-IN")}</div></div>
         </div>
         <p className="o-muted os-note" style={{ margin: "8px 0 10px" }}>
@@ -445,8 +521,17 @@ export default function OrderSheet() {
         </div>
       </Card>
 
+      {(d.q || d.status || d.from || d.to) && (
+        <p className="o-muted os-note"><Link to={link({ tab: "sheet", page: "1" })}>Open the {d.listed.toLocaleString()} matching order{d.listed === 1 ? "" : "s"} in the Sheet →</Link></p>
+      )}
+      </>
+      )}
+
+      {d.tab === "sheet" && (
+      <>
       <div className="os-bar">
         <Form method="get" className="o-row">
+          <input type="hidden" name="tab" value="sheet" />
           <input name="q" defaultValue={d.q} placeholder="Search order, name, mobile, product, AWB" aria-label="Search orders" style={{ width: 300 }} />
           {d.status && <input type="hidden" name="status" value={d.status} />}
           {d.kind !== "week" && <input type="hidden" name="period" value={d.kind} />}
@@ -460,17 +545,52 @@ export default function OrderSheet() {
         </div>
       </div>
 
-      <div className="os-wrap" role="region" aria-label="Order calling sheet">
+      <details className="os-export">
+        <summary><Download size={14} style={{ verticalAlign: -2, marginRight: 6 }} />Download CSV</summary>
+        <div className="os-export-body">
+          <div className="o-row" style={{ gap: 10, marginBottom: 8 }}>
+            <b>Columns to download</b>
+            <button type="button" className="ghost" onClick={() => pickCols(COLS.map((c) => c.key))}>Select all</button>
+            <button type="button" className="ghost" onClick={() => pickCols([])}>Select none</button>
+          </div>
+          <div className="os-export-cols">
+            {COLS.map((c) => (
+              <label key={c.key}>
+                <input type="checkbox" checked={expCols.includes(c.key)} onChange={(e) => pickCols(e.target.checked ? [...expCols, c.key] : expCols.filter((k) => k !== c.key))} /> {c.label}
+              </label>
+            ))}
+          </div>
+          <div className="o-row" style={{ gap: 16, marginTop: 10, flexWrap: "wrap" }}>
+            <label><input type="radio" name="exp-scope" checked={expScope === "all"} onChange={() => setExpScope("all")} /> All {d.listed.toLocaleString()} order{d.listed === 1 ? "" : "s"} matching the search and status</label>
+            <label><input type="radio" name="exp-scope" checked={expScope === "page"} onChange={() => setExpScope("page")} /> Only this page</label>
+            <button type="button" disabled={!expCols.length || exp.state !== "idle"} onClick={() => exp.submit({ intent: "export", scope: expScope }, { method: "post" })}>
+              {exp.state !== "idle" ? "Preparing…" : `Download (${expCols.length} column${expCols.length === 1 ? "" : "s"})`}
+            </button>
+          </div>
+          {exp.data && "export" in exp.data && exp.data.export?.truncated && <p className="o-muted">Only the newest 20,000 of {exp.data.export.total.toLocaleString()} orders were downloaded. Narrow the search to get the rest.</p>}
+          <p className="o-muted" style={{ margin: "6px 0 0" }}>One row per item; the order details are repeated on each item&apos;s row. Opens in Excel and Google Sheets.</p>
+        </div>
+      </details>
+      <div className="os-wrap os-tall" role="region" aria-label="Order calling sheet">
         <table className="os">
           <thead>
             <tr>
-              {COLS.map((c) => <th key={c.key} style={{ minWidth: c.w }}>{c.label}</th>)}
+              {cols.map((c) => (
+                <th key={c.key} className={c.key in left ? "os-frozen" : undefined} style={{ minWidth: c.w, ...frozenStyle(c, 6, 0) }}>
+                  <span className="os-th">
+                    {c.label}
+                    <button type="button" className={`os-pin${c.key in left ? " on" : ""}`} onClick={() => toggleFreeze(c.key)} aria-pressed={c.key in left} aria-label={c.key in left ? `Unfreeze ${c.label}` : `Freeze ${c.label}`} title={c.key in left ? "Unfreeze this column" : "Freeze this column (keeps it visible while you scroll sideways)"}>
+                      {c.key in left ? <PinOff size={12} /> : <Pin size={12} />}
+                    </button>
+                  </span>
+                </th>
+              ))}
               <th aria-label="Row actions" style={{ minWidth: 36 }} />
             </tr>
           </thead>
           <tbody>
             {d.rows.length === 0 && (
-              <tr><td colSpan={COLS.length + 1} className="d-empty">No orders to show.</td></tr>
+              <tr><td colSpan={COLS.length + 1} className="d-empty">{d.q || d.status ? "No orders match." : "No orders to show."}</td></tr>
             )}
             {/* One row per item. Order Amount, call details, delivery, landing price and profit belong to the whole order, so they are on its FIRST row only. */}
             {d.rows.flatMap((r) =>
@@ -479,13 +599,13 @@ export default function OrderSheet() {
                 const row = it ? { ...r, v: { ...r.v, productName: it.name, qty: it.quantity, unitPrice: it.unitPrice } } : r;
                 return (
                   <tr key={`${r.id}-${i}`} className={`os-row st-${r.status}${first ? "" : " os-sub"}`}>
-                    {COLS.map((c) =>
+                    {cols.map((c) =>
                       first || ITEM_COLS.has(c.key) ? (
-                        <td key={c.key} className={c.key === "profitLoss" && profitTone(r.v.profitLoss as number | null) ? `pl-${profitTone(r.v.profitLoss as number | null)}` : c.key === "deliveryCharges" && r.v.deliverySource ? `dc-${r.v.deliverySource}` : undefined} title={c.key === "deliveryCharges" ? DC_TITLE[String(r.v.deliverySource ?? "")] : c.key === "freightForward" && r.v.freightNote ? String(r.v.freightNote) : undefined}>
+                        <td key={c.key} style={frozenStyle(c, 3)} className={[c.key in left ? "os-frozen" : "", c.key === "profitLoss" && profitTone(r.v.profitLoss as number | null) ? `pl-${profitTone(r.v.profitLoss as number | null)}` : c.key === "deliveryCharges" && r.v.deliverySource ? `dc-${r.v.deliverySource}` : ""].filter(Boolean).join(" ") || undefined} title={c.key === "deliveryCharges" ? DC_TITLE[String(r.v.deliverySource ?? "")] : c.key === "freightForward" && r.v.freightNote ? String(r.v.freightNote) : undefined}>
                           {first || c.key !== "orderName" ? <Cell row={row} col={c} /> : <span className="os-ro os-dim" title={String(r.v.orderName ?? "")}>{String(r.v.orderName ?? "")}</span>}
                         </td>
                       ) : (
-                        <td key={c.key} />
+                        <td key={c.key} style={frozenStyle(c, 3)} className={c.key in left ? "os-frozen" : undefined} />
                       ),
                     )}
                     <td>
@@ -512,6 +632,8 @@ export default function OrderSheet() {
             {d.page < d.pages && <Link to={link({ page: String(d.page + 1) })}>Older →</Link>}
           </div>
         </div>
+      )}
+      </>
       )}
     </Page>
   );

@@ -20,9 +20,13 @@ test("Order Update page: one row per item, order-level cells on the first row on
   const { React, renderToString, createStaticHandler, createStaticRouter, StaticRouterProvider }: any = await loadApp("/tests/helpers/shim.ts");
   const mod: any = await loadApp("/app/routes/app.order-sheet.tsx");
   const { loadOrderSheet }: any = await loadApp("/app/lib/order-sheet-data.server.ts");
-  const handler = createStaticHandler([{ path: "/", Component: mod.default, loader: async () => ({ ...(await loadOrderSheet(SHOP, new URL("http://localhost/app/order-sheet"))), delhivery: { configured: false, missing: ["DELHIVERY_API_TOKEN", "DELHIVERY_ORIGIN_PIN"], pending: 0, mode: "S", rtoMode: "sum", defaultWeightG: 500 }, script: "", tasks: [] }) }]);
-  const ctx: any = await handler.query(new Request("http://localhost/"));
-  const html: string = renderToString(React.createElement(StaticRouterProvider, { router: createStaticRouter(handler.dataRoutes, ctx), context: ctx }));
+  const page = async (qs: string): Promise<string> => {
+    const handler = createStaticHandler([{ path: "/", Component: mod.default, loader: async () => ({ ...(await loadOrderSheet(SHOP, new URL(`http://localhost/app/order-sheet${qs}`))), delhivery: { configured: false, missing: ["DELHIVERY_API_TOKEN", "DELHIVERY_ORIGIN_PIN"], pending: 0, mode: "S", rtoMode: "sum", defaultWeightG: 500 }, script: "", tasks: [] }) }]);
+    const ctx: any = await handler.query(new Request("http://localhost/"));
+    return renderToString(React.createElement(StaticRouterProvider, { router: createStaticRouter(handler.dataRoutes, ctx), context: ctx }));
+  };
+  const html = await page("?tab=sheet");
+  const overview = await page("");
 
   for (const h of ["Item Name", "Unit Price", "Landing Price", "Profit / Loss", "Order ID"]) assert.ok(html.includes(`>${h}<`), h);
   assert.ok(html.includes("HP LaserJet 1008w") && html.includes("USB Cable (2 m)") && html.includes("Mouse"), "every item has its own row");
@@ -31,7 +35,11 @@ test("Order Update page: one row per item, order-level cells on the first row on
   assert.equal((html.match(/os-row st-Fulfilled os-sub/g) ?? []).length, 1, "the second item of #PG1 is a sub row");
   assert.ok(html.includes("pl-profit") && html.includes("pl-loss"), "profit cell green, RTO loss cell red");
   assert.ok(html.includes(">+2,298<") && html.includes(">-80<"), "signed profit / loss: 11398-9000-100 and the RTO delivery charge");
-  assert.ok(html.includes("c-Fulfilled"), "the counters table has a Fulfilled column");
+  assert.ok(overview.includes("c-Fulfilled"), "the counters table has a Fulfilled column");
+  assert.ok(!overview.includes(`aria-label="Order calling sheet"`) && !html.includes("Counters by"), "the sheet and the counters are on separate tabs");
+  assert.ok(html.indexOf(">Order ID<") < html.indexOf(">Call Date<"), "Order ID is the first column");
+  assert.ok(/class="os-frozen"[^>]*>\s*<span class="os-th">Order ID/.test(html) || html.includes("os-frozen"), "Order ID is frozen to begin with");
+  assert.ok(!html.includes("os-filters"), "no filter row inside the table");
 });
 
 test("Order Update page: the Delivery Charges card and the freight columns", async () => {
@@ -43,11 +51,12 @@ test("Order Update page: the Delivery Charges card and the freight columns", asy
   const { React, renderToString, createStaticHandler, createStaticRouter, StaticRouterProvider }: any = await loadApp("/tests/helpers/shim.ts");
   const mod: any = await loadApp("/app/routes/app.order-sheet.tsx");
   const { loadOrderSheet }: any = await loadApp("/app/lib/order-sheet-data.server.ts");
-  const render = async (delhivery: any) => {
-    const handler = createStaticHandler([{ path: "/", Component: mod.default, loader: async () => ({ ...(await loadOrderSheet(SHOP, new URL("http://localhost/app/order-sheet?q=DC"))), delhivery, script: "", tasks: [] }) }]);
+  const render1 = async (delhivery: any, tab: string) => {
+    const handler = createStaticHandler([{ path: "/", Component: mod.default, loader: async () => ({ ...(await loadOrderSheet(SHOP, new URL(`http://localhost/app/order-sheet?q=DC&tab=${tab}`))), delhivery, script: "", tasks: [] }) }]);
     const ctx: any = await handler.query(new Request("http://localhost/"));
     return renderToString(React.createElement(StaticRouterProvider, { router: createStaticRouter(handler.dataRoutes, ctx), context: ctx })).replace(/<!-- -->/g, "");
   };
+  const render = async (delhivery: any) => (await render1(delhivery, "overview")) + (await render1(delhivery, "sheet")); // the card is on Overview, the columns on Sheet
   const off = await render({ configured: false, missing: ["DELHIVERY_API_TOKEN", "DELHIVERY_ORIGIN_PIN"], pending: 0, mode: "S", rtoMode: "sum", defaultWeightG: 500 });
   for (const t of ["Delivery Charges", "Total delivery charges", "Forward (to the customer)", "RTO (return trip)", "Average per order", ">Freight (Delhivery)<", ">RTO Charges<", "Delhivery not set up", "DELHIVERY_API_TOKEN, DELHIVERY_ORIGIN_PIN"]) assert.ok(off.includes(t), t);
   assert.ok(off.includes("₹170"), "total = 60 (delivered) + 55 + 55 (the returned order costs forward + return)");
