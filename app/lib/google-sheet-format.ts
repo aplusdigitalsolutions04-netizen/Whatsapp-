@@ -1,4 +1,5 @@
 // Pure helpers for the Google Sheet mirror (no network, no database): easy to test.
+import { istDay } from "./ist-day.ts";
 import { rollingWindows, type OrderLite } from "./order-periods.ts";
 import { parseItems } from "./order-map.ts";
 import { deliveryCharge, type RtoMode } from "./delhivery.ts";
@@ -30,7 +31,7 @@ export type SheetRow = {
   city: string | null; state: string | null; pinCode: string | null; addressConfirmed: string | null; codConfirmed: string | null;
   deliveryAvailable: string | null; customerWants: string | null; callStatus: string | null; finalDecision: string | null;
   remarks: string | null; status: string; isManual: boolean; employeeRemark: string | null;
-  dispatchDate: Date | null; dispatchDateShopify: Date | null; awb: string | null; trackingNo: string | null;
+  dispatchDate: Date | null; dispatchDateShopify: Date | null; awb: string | null; trackingNo: string | null; trackingNos?: string | null;
   deliveryCharges: number | null; shippingCharge: number | null; landingPrice?: number | null;
   /** Delhivery freight (see lib/delhivery.ts): the shipment to the customer, and the return trip of an RTO order. */
   freightForward?: number | null; freightRto?: number | null;
@@ -38,7 +39,7 @@ export type SheetRow = {
   items?: string | null;
 };
 
-const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : "");
+const day = (d: Date | null) => istDay(d);
 const text = (s: string | null | undefined) => s ?? "";
 
 /** The items of an order, one per sheet row. Without stored items (hand-added row, not read yet) it is one row from the joined product name and qty. */
@@ -76,7 +77,7 @@ export function rowToValues(r: SheetRow, index = 0, rtoMode: RtoMode = "sum"): (
     text(r.fullAddress), text(r.landmark), text(r.city), text(r.state), text(r.pinCode),
     text(r.addressConfirmed), text(r.codConfirmed), text(r.deliveryAvailable), text(r.customerWants), text(r.callStatus),
     text(r.finalDecision), remarks, text(r.employeeRemark),
-    day(r.dispatchDate ?? r.dispatchDateShopify), text(r.awb ?? r.trackingNo), dc ?? "",
+    day(r.dispatchDate ?? r.dispatchDateShopify), text(r.awb ?? r.trackingNos ?? r.trackingNo), dc ?? "",
     r.landingPrice ?? "", profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: dc }) ?? "",
     itemCells[0], itemCells[1], r.freightForward ?? "", r.freightRto ?? "",
   ];
@@ -117,10 +118,10 @@ export const PROFIT_TEXT_COLOR = { profit: "#14602A", loss: "#9A2417" } as const
 export const HEADER_ROW = 4;
 export const FIRST_DATA_ROW = 5;
 
-export const COUNTER_LABELS = ["Total Orders", "Delivered", "Unfulfilled", "Cancelled", "RTO (Returns)"] as const;
+export const COUNTER_LABELS = ["Total Orders", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO (Returns)"] as const;
 
 /**
- * Live formulas for the five counters (cells A2:E2). They read the Remarks column, but only on the first row of each order
+ * Live formulas for the six counters (cells A2:F2). Fulfilled = sent, not yet delivered, so Delivered + Fulfilled + Unfulfilled + Cancelled + RTO adds up to Total. They read the Remarks column, but only on the first row of each order
  * (Item No. = 1), so an order with three items is counted once.
  */
 export function counterFormulas(): string[] {
@@ -130,6 +131,7 @@ export function counterFormulas(): string[] {
   return [
     `=COUNTIF(${n},1)`,
     `=${c("Delivered*")}`,
+    `=${c("Fulfilled*")}`,
     `=${c("Unfulfilled*")}+${c("Partially*")}+${c("On hold*")}+${c("Scheduled*")}`,
     `=${c("Cancelled*")}`,
     `=${c("RTO*")}`,
@@ -137,31 +139,31 @@ export function counterFormulas(): string[] {
 }
 
 /** Counter card colours, same palette as the status row colours. */
-export const COUNTER_COLORS = ["#EDE5D8", "#DCECF5", "#FDEED6", "#F7D9D5", "#FF6A5A"] as const;
+export const COUNTER_COLORS = ["#EDE5D8", "#DCECF5", "#E4F2E1", "#FDEED6", "#F7D9D5", "#FF6A5A"] as const;
 
-/** 7-day counters sit to the right of the all-time ones, rows 1-3: a date label, the five names, the five numbers. */
+/** 7-day counters sit to the right of the all-time ones, rows 1-3: a date label, the six names, the six numbers (column G stays empty between the two blocks). */
 export const WEEKLY_WEEKS = 4;
-export const WEEKLY_FIRST_COL = 7; // G
-export const WEEKLY_COLS_PER_WEEK = 5;
-export const WEEK_NAMES = ["Total", "Delivered", "Unfulfilled", "Cancelled", "RTO"] as const;
+export const WEEKLY_FIRST_COL = 8; // H
+export const WEEKLY_COLS_PER_WEEK = 6;
+export const WEEK_NAMES = ["Total", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO"] as const;
 
-export type WeeklyCell = { label: string; counts: [number, number, number, number, number] };
+export type WeeklyCell = { label: string; counts: [number, number, number, number, number, number] };
 
 /** The latest 7-day windows ending today (the last 7 days first), counted from each order's order date. */
 export function weeklyCounters(orders: OrderLite[], now: Date = new Date(), weeks: number = WEEKLY_WEEKS): WeeklyCell[] {
   return rollingWindows(orders, weeks, now).map((w, i) => ({
     label: `${i === 0 ? "Last 7 days · " : i === 1 ? "Previous 7 days · " : ""}${w.label}`,
-    counts: [w.total, w.Delivered, w.Unfulfilled, w.Cancelled, w.RTO],
+    counts: [w.total, w.Delivered, w.Fulfilled, w.Unfulfilled, w.Cancelled, w.RTO],
   }));
 }
 
-/** The weekly block as a 3-row grid for cells G1 onward (service-account mode writes it as plain values). */
+/** The weekly block as a 3-row grid for cells H1 onward (service-account mode writes it as plain values). */
 export function weeklyGrid(cells: WeeklyCell[]): (string | number)[][] {
   const row1: (string | number)[] = [];
   const row2: (string | number)[] = [];
   const row3: (string | number)[] = [];
   for (const c of cells) {
-    row1.push(c.label, "", "", "", "");
+    row1.push(c.label, ...Array(WEEKLY_COLS_PER_WEEK - 1).fill(""));
     row2.push(...WEEK_NAMES);
     row3.push(...c.counts);
   }
@@ -181,7 +183,7 @@ export function appsScriptCode(token: string): string {
   const formulas = JSON.stringify(counterFormulas());
   return [
     "// ShopPilot: receives orders from your app and writes them into this sheet.",
-    "// Layout: all-time counters in rows 1-2 (A:E), last-7-days counters in rows 1-3 (G onward), headers in row 4, orders from row 5.",
+    "// Layout: all-time counters in rows 1-2 (A:F), last-7-days counters in rows 1-3 (H onward), headers in row 4, orders from row 5.",
     `var TOKEN = '${token}';`,
     `var LABELS = ${labels};`,
     `var COLORS = ${colors};`,
@@ -206,14 +208,14 @@ export function appsScriptCode(token: string): string {
     "    for (var i = 0; i < COLORS.length; i++) sh.getRange(1, i + 1, 2, 1).setBackground(COLORS[i]);",
     "",
     "    // 7-day counters (last 7 days first) to the right of the all-time ones: label, names, numbers",
-    "    var weeks = d.weekly || [];",
+    "    var weeks = d.weeklyFull || d.weekly || [];",
     "    for (var w = 0; w < weeks.length; w++) {",
-    "      var c0 = 7 + w * 5;",
-    "      var lab = sh.getRange(1, c0, 1, 5);",
+    `      var c0 = ${WEEKLY_FIRST_COL} + w * ${WEEKLY_COLS_PER_WEEK};`,
+    `      var lab = sh.getRange(1, c0, 1, ${WEEKLY_COLS_PER_WEEK});`,
     "      lab.merge();",
     "      lab.setValue(weeks[w][0]).setFontWeight('bold').setFontSize(10).setBackground('#EDE5D8').setFontColor('#38291F').setHorizontalAlignment('center');",
-    "      sh.getRange(2, c0, 1, 5).setValues([WEEK_NAMES]).setFontSize(9).setFontColor('#66584C').setHorizontalAlignment('center').setBackgrounds([COLORS]);",
-    "      sh.getRange(3, c0, 1, 5).setValues([weeks[w].slice(1)]).setFontWeight('bold').setFontSize(14).setFontColor('#38291F').setHorizontalAlignment('center').setBackgrounds([COLORS]);",
+    `      sh.getRange(2, c0, 1, ${WEEKLY_COLS_PER_WEEK}).setValues([WEEK_NAMES]).setFontSize(9).setFontColor('#66584C').setHorizontalAlignment('center').setBackgrounds([COLORS]);`,
+    `      sh.getRange(3, c0, 1, ${WEEKLY_COLS_PER_WEEK}).setValues([weeks[w].slice(1)]).setFontWeight('bold').setFontSize(14).setFontColor('#38291F').setHorizontalAlignment('center').setBackgrounds([COLORS]);`,
     "    }",
     "",
     "    // Header row",

@@ -45,6 +45,7 @@ export async function deliverySummary(where: Record<string, unknown>) {
 }
 
 const EXPORT_MAX = 20_000;
+const NO_DELIVERY = { total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, rtoOrders: 0, average: 0 };
 
 /** What the address asks for: search, status, dates. `base` is the same without the status (the counters ignore it). */
 function parseSheetUrl(shop: string, url: URL) {
@@ -60,7 +61,7 @@ function parseSheetUrl(shop: string, url: URL) {
   // an optional date range (set by clicking a period below): orders placed from the first day to the end of the last day
   if (from || to) base.orderDate = { ...(from ? { gte: from } : {}), ...(to ? { lt: addPeriod(to, "day") } : {}) };
   if (q) {
-    base.OR = ["orderName", "customerName", "primaryMobile", "altMobile", "productName", "awb", "trackingNo", "employeeName", "city"].map((f) => ({ [f]: { contains: q } }));
+    base.OR = ["orderName", "customerName", "primaryMobile", "altMobile", "productName", "awb", "trackingNo", "trackingNos", "employeeName", "city"].map((f) => ({ [f]: { contains: q } }));
   }
   const where = status ? { ...base, status } : base;
   return { q, status, page, kind, from, to, tab, base, where };
@@ -88,8 +89,9 @@ export async function loadOrderSheet(shop: string, url: URL) {
     prisma.orderSyncState.findUnique({ where: { shop } }),
     prisma.orderSheet.count({ where: { shop } }),
     prisma.googleSheetConfig.findUnique({ where: { shop } }),
-    prisma.orderSheet.findMany({ where: { shop, orderDate: { gte: earliestStart(kind) } }, select: { orderDate: true, status: true }, take: 100_000 }),
-    deliverySummary(where),
+    // the counters by period and the Delivery Charges card are only on the Overview tab
+    tab === "overview" ? prisma.orderSheet.findMany({ where: { shop, orderDate: { gte: earliestStart(kind) } }, select: { orderDate: true, status: true }, take: 100_000 }) : Promise.resolve([]),
+    tab === "overview" ? deliverySummary(where) : Promise.resolve(NO_DELIVERY),
   ]);
 
   return {
@@ -122,7 +124,7 @@ function toSheetRow(r: Awaited<ReturnType<typeof prisma.orderSheet.findMany>>[nu
         altMobile: r.altMobile ?? r.altMobileShopify, fullAddress: r.fullAddress, landmark: r.landmark, city: r.city, state: r.state, pinCode: r.pinCode,
         addressConfirmed: r.addressConfirmed, codConfirmed: r.codConfirmed, deliveryAvailable: r.deliveryAvailable, customerWants: r.customerWants,
         callStatus: r.callStatus, finalDecision: r.finalDecision, remarks: r.isManual ? r.status : r.remarks, employeeRemark: r.employeeRemark,
-        dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify), awb: r.awb ?? r.trackingNo,
+        dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify), awb: r.awb ?? r.trackingNos ?? r.trackingNo,
         // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
         deliveryCharges: charge(r).value,
         deliverySource: charge(r).source,

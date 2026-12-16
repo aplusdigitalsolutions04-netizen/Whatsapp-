@@ -227,6 +227,8 @@ model OrderSheet {
   // Shopify-generated status text shown in the Remarks column
   remarks           String?
   trackingNo        String?
+  // every tracking number of the order (one per parcel), comma separated; trackingNo is the first one
+  trackingNos       String?
   trackingCompany   String?
   dispatchDateShopify DateTime?
   shippingCharge    Float?

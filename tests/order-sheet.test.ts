@@ -138,3 +138,30 @@ test("google sheet: 33 columns in order, employee values win, safe parsing", asy
   assert.deepEqual(parseServiceAccount(JSON.stringify({ type: "service_account", client_email: "a@b.iam.gserviceaccount.com", private_key: "-----BEGIN PRIVATE KEY-----\nx" })), { email: "a@b.iam.gserviceaccount.com", privateKey: "-----BEGIN PRIVATE KEY-----\nx" });
   assert.equal(dataRange("Order Calling Sheet", 2, 5), "'Order Calling Sheet'!A2:AG5");
 });
+
+test("dates in the sheet are India dates: an order placed at 1 am IST on the 11th is the 11th, not the 10th", async () => {
+  const { istDay } = await import("../app/lib/ist-day.ts");
+  assert.equal(istDay(new Date("2026-12-10T20:30:00Z")), "2026-12-11", "01:00 IST");
+  assert.equal(istDay("2026-12-10T18:29:00Z"), "2026-12-10", "23:59 IST");
+  assert.equal(istDay("2026-12-10T12:00:00Z"), "2026-12-10", "a typed date (stored at noon) keeps its day");
+  assert.equal(istDay(null), "");
+  const { rowToValues } = await import("../app/lib/google-sheet-format.ts");
+  const v = rowToValues({ orderDate: new Date("2026-12-10T20:30:00Z"), orderName: "#1", productName: "P", qty: 1, status: "Delivered", isManual: false } as never);
+  assert.equal(v[3], "2026-12-11", "the Google Sheet shows the India date too");
+});
+
+test("several parcels: every tracking number is shown, a cancelled shipment is ignored, and the remark follows the parcel still on its way", () => {
+  const o: Record<string, unknown> = {
+    id: "gid://shopify/Order/9", legacyResourceId: "9", name: "#9", createdAt: "2026-12-10T00:00:00Z", tags: [], displayFinancialStatus: "PAID", displayFulfillmentStatus: "FULFILLED", returnStatus: "NO_RETURN", paymentGatewayNames: [],
+    fulfillments: [
+      { createdAt: "2026-12-10T05:00:00Z", displayStatus: "CANCELED", trackingInfo: [{ company: "Delhivery", number: "OLD000001" }] },
+      { createdAt: "2026-12-11T05:00:00Z", displayStatus: "IN_TRANSIT", trackingInfo: [{ company: "Delhivery", number: "AWB111111" }] },
+      { createdAt: "2026-12-12T05:00:00Z", displayStatus: "DELIVERED", trackingInfo: [{ company: "Delhivery", number: "AWB222222" }] },
+    ],
+  };
+  const m = mapShopifyOrder(o);
+  assert.deepEqual([m.trackingNo, m.trackingNos], ["AWB111111", "AWB111111, AWB222222"]);
+  assert.equal(m.dispatchDateShopify?.toISOString(), "2026-12-11T05:00:00.000Z", "the cancelled shipment's date is not the dispatch date");
+  assert.equal(m.status, "Fulfilled");
+  assert.equal(m.remarks, "Fulfilled \u00b7 In transit", "not 'Delivered' while one parcel is still on its way");
+});

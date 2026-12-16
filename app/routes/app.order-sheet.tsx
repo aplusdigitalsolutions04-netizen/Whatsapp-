@@ -9,6 +9,7 @@ import { SHEET_STATUSES, type SheetStatus } from "../lib/order-map";
 import { profitTone } from "../lib/profit";
 import { exportOrderSheet, loadOrderSheet } from "../lib/order-sheet-data.server";
 import { toCsv } from "../lib/seo/csv";
+import { istDay } from "../lib/ist-day";
 import { encryptSecret } from "../lib/secret.server";
 import { appsScriptCode, isScriptUrl, parseServiceAccount, spreadsheetIdFrom } from "../lib/google-sheet-format";
 import { callScript, prepareSheet, pushOrders, scheduleSheetPush, scriptToken } from "../lib/google-sheets.server";
@@ -199,7 +200,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return { ok: false, message: "Unknown action." };
 };
 
-const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
+const day = (iso: string | null) => istDay(iso);
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never");
 const money = (n: number | string | null) => (n == null || n === "" ? "" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 }));
 
@@ -309,7 +310,7 @@ export default function OrderSheet() {
     const url = URL.createObjectURL(new Blob([toCsv(lines)], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `order-sheet-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `order-sheet-${istDay(new Date())}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -392,6 +393,13 @@ export default function OrderSheet() {
               Every new order, Shopify change and edit made here is sent to the sheet automatically (within about 15 seconds). Please edit in this app: the sheet is overwritten with the app&apos;s data on each update.
             </p>
             {d.gsheet.lastError && <Banner tone="critical">{d.gsheet.lastError}</Banner>}
+            {d.gsheet.mode === "script" && (
+              <details style={{ margin: "0 0 10px" }}>
+                <summary>Update the Apps Script (needed once for the new Fulfilled counter in the sheet)</summary>
+                <p className="o-muted" style={{ margin: "8px 0" }}>Open your sheet, <b>Extensions → Apps Script</b>, delete everything, paste this script, press <b>Ctrl+S</b>, then <b>Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy</b>. The link stays the same. Until then the sheet keeps working with the old counters.</p>
+                <textarea readOnly rows={5} value={d.script} spellCheck={false} onFocus={(e) => e.target.select()} style={{ width: "100%", fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12 }} />
+              </details>
+            )}
             <div className="o-row">
               <Form method="post"><button name="intent" value="gs-push" disabled={busy}>Send to Google Sheet now</button></Form>
               <Form method="post" onSubmit={(e) => { if (!window.confirm("Disconnect the Google Sheet? Nothing is deleted from the sheet.")) e.preventDefault(); }}>

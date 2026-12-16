@@ -140,9 +140,12 @@ async function format(token: string, id: string, dataId: number, oldRules: numbe
       requests: [
         // drop rules from an older layout so colours never land on the wrong rows
         ...Array.from({ length: oldRules }, () => ({ deleteConditionalFormatRule: { sheetId: dataId, index: 0 } })),
+        // the counter blocks moved (Fulfilled was added): forget the old merged cells and colours to the right of the all-time counters
+        { unmergeCells: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 3, startColumnIndex: 0, endColumnIndex: 33 } } },
+        { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 3, startColumnIndex: COUNTER_LABELS.length, endColumnIndex: 33 }, cell: { userEnteredFormat: {} }, fields: "userEnteredFormat" } },
         { updateSheetProperties: { properties: { sheetId: dataId, gridProperties: { frozenRowCount: HEADER_ROW, frozenColumnCount: 3 } }, fields: "gridProperties.frozenRowCount,gridProperties.frozenColumnCount" } },
-        { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 1, endColumnIndex: 5 }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 10, foregroundColor: rgb("#66584C") } } }, fields: "userEnteredFormat.textFormat" } },
-        { repeatCell: { range: { sheetId: dataId, startRowIndex: 1, endRowIndex: 2, endColumnIndex: 5 }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 18, foregroundColor: rgb("#38291F") }, horizontalAlignment: "LEFT" } }, fields: "userEnteredFormat(textFormat,horizontalAlignment)" } },
+        { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 1, endColumnIndex: COUNTER_LABELS.length }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 10, foregroundColor: rgb("#66584C") } } }, fields: "userEnteredFormat.textFormat" } },
+        { repeatCell: { range: { sheetId: dataId, startRowIndex: 1, endRowIndex: 2, endColumnIndex: COUNTER_LABELS.length }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 18, foregroundColor: rgb("#38291F") }, horizontalAlignment: "LEFT" } }, fields: "userEnteredFormat(textFormat,horizontalAlignment)" } },
         ...COUNTER_COLORS.map((c, i) => ({ repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 2, startColumnIndex: i, endColumnIndex: i + 1 }, cell: { userEnteredFormat: { backgroundColor: rgb(c) } }, fields: "userEnteredFormat.backgroundColor" } })),
         { repeatCell: { range: { sheetId: dataId, startRowIndex: HEADER_ROW - 1, endRowIndex: HEADER_ROW }, cell: { userEnteredFormat: { backgroundColor: rgb("#EDE5D8"), textFormat: { bold: true, foregroundColor: rgb("#38291F") } } }, fields: "userEnteredFormat(backgroundColor,textFormat)" } },
         plRule(">", PROFIT_COLOR.profit, PROFIT_TEXT_COLOR.profit, 0),
@@ -206,7 +209,9 @@ export async function pushOrders(shop: string): Promise<number | null> {
       updateTask(shop, "sheet", { label: `Sending ${all.length.toLocaleString()} orders to Google Sheet` });
       await callScript(cfg.scriptUrl, scriptToken(shop), {
         action: "write", tab: TAB, headers: [...SHEET_HEADERS], rows: all.flatMap((r) => sheetRows(r, rtoMode())),
-        weekly: weeklyCounters(all).map((w) => [w.label, ...w.counts]),
+        // Scripts pasted before the Fulfilled counter existed read `weekly` (5 numbers); the new script reads `weeklyFull` (6 numbers).
+        weekly: weeklyCounters(all).map((w) => [w.label, ...w.counts.filter((_, i) => i !== 2)]),
+        weeklyFull: weeklyCounters(all).map((w) => [w.label, ...w.counts]),
       });
       await prisma.googleSheetConfig.update({ where: { shop }, data: { lastPushAt: new Date(), lastPushRows: all.length, lastError: null, formatted: true } });
       await logEvent({ shop, source: "shopify", event: "sheet_push", detail: `${all.length} rows (script)` });
@@ -223,10 +228,11 @@ export async function pushOrders(shop: string): Promise<number | null> {
     const sid = cfg.spreadsheetId;
     const enc = encodeURIComponent;
     // Counters (live formulas) on top, header in row 4, orders from row 5.
-    await api(token, `${sid}/values/${enc(`'${TAB}'!A1:E2`)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: [[...COUNTER_LABELS], counterFormulas()] } });
+    await api(token, `${sid}/values/${enc(`'${TAB}'!A1:F2`)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: [[...COUNTER_LABELS], counterFormulas()] } });
     await api(token, `${sid}/values/${enc(`'${TAB}'!A3:AG3`)}:clear`, { method: "POST", body: {} });
+    await api(token, `${sid}/values/${enc(`'${TAB}'!G1:G2`)}:clear`, { method: "POST", body: {} }); // the gap column (the old layout had a counter there)
     // Last-7-days counters (and the 7-day windows before) to the right of the all-time ones
-    await api(token, `${sid}/values/${enc(`'${TAB}'!G1:Z3`)}?valueInputOption=RAW`, { method: "PUT", body: { values: weeklyGrid(weeklyCounters(rows)) } });
+    await api(token, `${sid}/values/${enc(`'${TAB}'!H1:AE3`)}?valueInputOption=RAW`, { method: "PUT", body: { values: weeklyGrid(weeklyCounters(rows)) } });
     await api(token, `${sid}/values/${enc(dataRange(TAB, HEADER_ROW, HEADER_ROW))}?valueInputOption=RAW`, { method: "PUT", body: { values: [[...SHEET_HEADERS]] } });
     // Clear only our 33 columns (anything to the right, e.g. the team's own notes, is left alone), then write in chunks.
     await api(token, `${sid}/values/${enc(`'${TAB}'!A${FIRST_DATA_ROW}:AG`)}:clear`, { method: "POST", body: {} });

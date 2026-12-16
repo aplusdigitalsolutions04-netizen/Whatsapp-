@@ -42,7 +42,9 @@ export function computeStatus(o: any): { status: SheetStatus; remarks: string } 
   const delivered = fulfillments.length > 0 && fulfillments.every((f) => f.displayStatus === "DELIVERED" || !!f.deliveredAt);
   if (ful === "FULFILLED") {
     if (delivered) return { status: "Delivered", remarks: "Delivered" };
-    const last = fulfillments[fulfillments.length - 1]?.displayStatus;
+    // the shipment still on its way tells the story (the last one may already be delivered while another is not)
+    const open = fulfillments.find((f) => !(f.displayStatus === "DELIVERED" || f.deliveredAt)) ?? fulfillments[fulfillments.length - 1];
+    const last = open?.displayStatus;
     return { status: "Fulfilled", remarks: `Fulfilled${last && last !== "FULFILLED" ? ` · ${human(last)}` : ""}` };
   }
   const parts = ["Unfulfilled"];
@@ -112,6 +114,8 @@ export type MappedOrder = {
   status: SheetStatus;
   remarks: string;
   trackingNo: string | null;
+  /** every parcel's tracking number, comma separated ("A, B"); trackingNo is the first one */
+  trackingNos: string | null;
   trackingCompany: string | null;
   dispatchDateShopify: Date | null;
   shippingCharge: number | null;
@@ -128,8 +132,10 @@ export function paymentType(o: any): string {
 export function mapShopifyOrder(o: any): MappedOrder {
   const ship = o.shippingAddress ?? {};
   const { status, remarks } = computeStatus(o);
-  const fulfillments: any[] = o.fulfillments ?? [];
-  const tracking = fulfillments.flatMap((f) => f.trackingInfo ?? []).find((t: any) => t?.number);
+  const fulfillments: any[] = (o.fulfillments ?? []).filter((f: any) => f?.displayStatus !== "CANCELED"); // a cancelled shipment is not a parcel of this order
+  const trackings = fulfillments.flatMap((f) => f.trackingInfo ?? []).filter((t: any) => t?.number);
+  const tracking = trackings[0];
+  const trackingNos = [...new Set(trackings.map((t: any) => String(t.number).trim()))].join(", ");
   const items: any[] = o.lineItems?.nodes ?? [];
   const live = items.filter((i) => (i.currentQuantity ?? i.quantity) > 0);
   const phones = [ship.phone, o.phone, o.customer?.defaultPhoneNumber?.phoneNumber, o.billingAddress?.phone].filter(Boolean) as string[];
@@ -166,6 +172,7 @@ export function mapShopifyOrder(o: any): MappedOrder {
     status,
     remarks,
     trackingNo: tracking?.number ?? null,
+    trackingNos: trackingNos || null,
     trackingCompany: tracking?.company ?? null,
     dispatchDateShopify: dispatched ? new Date(dispatched) : null,
     shippingCharge: shipCharge != null ? Number(shipCharge) : null,
