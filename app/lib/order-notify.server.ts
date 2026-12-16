@@ -2,7 +2,6 @@
 import prisma from "../db.server";
 import { logEvent } from "./log.server";
 import { buildOrderNotices, orderAddress } from "./order-notice";
-import { computeStatus } from "./order-map";
 import { getSettings } from "./settings.server";
 import { sendAndRecord } from "./whatsapp.server";
 
@@ -19,10 +18,11 @@ export async function notifyOrder(shop: string, node: any, opts: { windowMs?: nu
     if (!s.orderMessages) return;
     const { phone, notices: due } = buildOrderNotices(node, Date.now(), { ...opts, askConfirmation: s.orderConfirmFlow });
     let notices = due;
-    // A parcel that came back (RTO: tagged in Shopify, or Delhivery says so) was never delivered to the customer: no "delivered" message.
+    // "Delivered" is only told to the customer when the sheet agrees: a parcel Delhivery returned (RTO), or one Delhivery has not confirmed as
+    // delivered yet, is not delivered. The message is sent later, when Delhivery's tracking confirms the delivery (see processTrackingQueue).
     if (notices.some((n) => n.kind === "delivered")) {
-      const row = await prisma.orderSheet.findFirst({ where: { shop, shopifyOrderId: String(node.legacyResourceId ?? String(node.id).split("/").pop()) }, select: { courierRto: true } });
-      if (row?.courierRto || computeStatus(node).status === "RTO") notices = notices.filter((n) => n.kind !== "delivered");
+      const row = await prisma.orderSheet.findFirst({ where: { shop, shopifyOrderId: String(node.legacyResourceId ?? String(node.id).split("/").pop()) }, select: { status: true } });
+      if (row && row.status !== "Delivered") notices = notices.filter((n) => n.kind !== "delivered");
     }
     if (!notices.length) return;
     if (!phone) {

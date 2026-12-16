@@ -40,6 +40,8 @@ test("Order Update page: one row per item, order-level cells on the first row on
   assert.ok(html.indexOf(">Order ID<") < html.indexOf(">Call Date<"), "Order ID is the first column");
   assert.ok(/class="os-frozen"[^>]*>\s*<span class="os-th">Order ID/.test(html) || html.includes("os-frozen"), "Order ID is frozen to begin with");
   assert.ok(!html.includes("os-filters"), "no filter row inside the table");
+  for (const t of ["Order date from", "Today", "Yesterday", "Last 7 days", "This month"]) assert.ok(html.includes(t), `date filter: ${t}`);
+  assert.ok(html.includes('name="from"') && html.includes('name="to"'), "from / to date boxes in the search bar");
 });
 
 test("Order Update page: the Delivery Charges card and the freight columns", async () => {

@@ -2,7 +2,7 @@
 import { istDay } from "./ist-day.ts";
 import { rollingWindows, type OrderLite } from "./order-periods.ts";
 import { parseItems } from "./order-map.ts";
-import { deliveryCharge, type RtoMode } from "./delhivery.ts";
+import { deliveryCharge, hasTracking, type RtoMode } from "./delhivery.ts";
 import { profitLoss } from "./profit.ts";
 
 /**
@@ -70,7 +70,7 @@ export function rowToValues(r: SheetRow, index = 0, rtoMode: RtoMode = "sum"): (
     return sub;
   }
   // Delivery Charges (AA): what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line
-  const dc = deliveryCharge({ status: r.status, deliveryCharges: r.deliveryCharges, shippingCharge: r.shippingCharge, freightForward: r.freightForward, freightRto: r.freightRto }, rtoMode).value;
+  const dc = deliveryCharge({ status: r.status, deliveryCharges: r.deliveryCharges, shippingCharge: r.shippingCharge, freightForward: hasTracking(r) ? r.freightForward : null, freightRto: hasTracking(r) ? r.freightRto : null }, rtoMode).value;
   return [
     day(r.callDate), text(r.employeeName), text(r.orderName), day(r.orderDate), text(r.customerName), it.name,
     it.quantity, r.amount ?? "", text(r.paymentType), text(r.primaryMobile), text(r.altMobile ?? r.altMobileShopify),
@@ -79,7 +79,7 @@ export function rowToValues(r: SheetRow, index = 0, rtoMode: RtoMode = "sum"): (
     text(r.finalDecision), remarks, text(r.employeeRemark),
     day(r.dispatchDate ?? r.dispatchDateShopify), text(r.awb ?? r.trackingNos ?? r.trackingNo), dc ?? "",
     r.landingPrice ?? "", profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: dc }) ?? "",
-    itemCells[0], itemCells[1], r.freightForward ?? "", r.freightRto ?? "",
+    itemCells[0], itemCells[1], (hasTracking(r) ? r.freightForward : null) ?? "", (hasTracking(r) ? r.freightRto : null) ?? "",
   ];
 }
 

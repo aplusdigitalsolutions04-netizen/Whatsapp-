@@ -133,6 +133,9 @@ export type ChargeRow = {
   freightRto: number | null | undefined;
 };
 
+/** An order without any tracking id (Shopify tracking number, tracking numbers of several parcels, or one typed in the sheet) has no Delhivery charge: it is shown blank. */
+export const hasTracking = (r: { trackingNo?: string | null; trackingNos?: string | null; awb?: string | null }) => !!(String(r.trackingNo ?? "").trim() || String(r.trackingNos ?? "").trim() || String(r.awb ?? "").trim());
+
 export type DeliveryCharge = { value: number | null; source: "manual" | "delhivery" | "shopify" | "" };
 
 const n2 = (x: number) => Math.round(x * 100) / 100;

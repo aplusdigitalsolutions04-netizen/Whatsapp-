@@ -4,6 +4,8 @@ import { delhiveryConfig, estimateUrl, freightPlan, orderWeightG, parseEstimate,
 import { logEvent } from "./log.server";
 import { scheduleSheetPush } from "./google-sheets.server";
 import { gql, type GqlRunner } from "./shopify-data.server";
+import { ORDER_SHEET_FIELDS } from "./order-map";
+import { notifyOrder } from "./order-notify.server";
 
 // Fetches the freight of dispatched orders from Delhivery's B2C charges estimator and stores it on the order (freightForward / freightRto).
 // The token is read only from the server's environment (DELHIVERY_API_TOKEN) and is never saved in the database or sent to the browser.
@@ -12,6 +14,8 @@ import { gql, type GqlRunner } from "./shopify-data.server";
 const BATCH = 10;
 const TICK_MS = 10_000;
 const RETRY_AFTER_MS = 30 * 60_000; // an order that failed is tried again after 30 minutes
+const REFRESH_AFTER_MS = 24 * 3_600_000; // every charge is fetched again once a day (orders dispatched in the last 60 days)
+const REFRESH_WINDOW_MS = 60 * 86_400_000;
 const GAP_MS = 250; // between two Delhivery requests
 const TIMEOUT_MS = 15_000;
 
@@ -67,7 +71,7 @@ async function weightOf(shopifyOrderId: string, shop: string, defaultG: number, 
   }
 }
 
-type Row = { id: string; shop: string; shopifyOrderId: string; status: string; paymentType: string | null; amount: number | null; pinCode: string | null; freightForward: number | null; freightRto: number | null };
+type Row = { id: string; shop: string; shopifyOrderId: string; status: string; paymentType: string | null; amount: number | null; pinCode: string | null; freightForward: number | null; freightRto: number | null; freightAt?: Date | null };
 
 /** Fetches what this order still needs and stores it. Returns "updated", "failed" or "skipped". */
 export async function fetchFreightForRow(row: Row, cfg: DelhiveryConfig, deps: Deps = {}): Promise<"updated" | "failed" | "skipped"> {
@@ -80,7 +84,9 @@ export async function fetchFreightForRow(row: Row, cfg: DelhiveryConfig, deps: D
     return "skipped";
   }
   // a returned order has its forward charge recalculated without the COD fee, so both are asked together
-  const needForward = row.freightForward === null || (plan.rto !== null && row.freightRto === null);
+  // the daily refresh: a charge older than a day is asked again (the old number stays if Delhivery cannot answer now)
+  const refresh = !!row.freightAt && Date.now() - row.freightAt.getTime() >= REFRESH_AFTER_MS - 60_000 && row.freightForward !== null;
+  const needForward = refresh || row.freightForward === null || (plan.rto !== null && row.freightRto === null);
   const data: Record<string, unknown> = { freightAt: now, freightWeightG: w.grams };
   const notes: string[] = [];
   if (w.note) notes.push(w.note);
@@ -94,7 +100,7 @@ export async function fetchFreightForRow(row: Row, cfg: DelhiveryConfig, deps: D
     if (f.zone) notes.push(`zone ${f.zone}`);
     await (deps.sleep ?? sleepMs)(GAP_MS);
   }
-  if (plan.rto && row.freightRto === null) {
+  if (plan.rto && (refresh || row.freightRto === null)) {
     const r = await fetchEstimate(cfg, plan.rto, deps.fetchFn);
     if (!r.ok) {
       await prisma.orderSheet.update({ where: { id: row.id }, data: { ...data, freightNote: `RTO charge: ${r.error}` } });
@@ -114,6 +120,8 @@ const IS_DELHIVERY = { trackingCompany: { contains: "delhivery" } };
 /** Orders sent with Delhivery (see IS_DELHIVERY) that have an AWB and still need a freight number (forward, or the RTO charge of a returned order), not tried in the last 30 minutes. */
 function dueWhere(now: Date) {
   const retry = { OR: [{ freightAt: null }, { freightAt: { lt: new Date(now.getTime() - RETRY_AFTER_MS) } }] };
+  // once a day every charge is fetched again, for parcels dispatched in the last 60 days
+  const daily = { freightForward: { not: null }, freightAt: { lt: new Date(now.getTime() - REFRESH_AFTER_MS) }, orderDate: { gte: new Date(now.getTime() - REFRESH_WINDOW_MS) } };
   return {
     isManual: false,
     status: { not: "Cancelled" },
@@ -121,7 +129,7 @@ function dueWhere(now: Date) {
     AND: [
       { OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
       retry,
-      { OR: [{ freightForward: null }, { status: "RTO", freightRto: null }] },
+      { OR: [{ freightForward: null }, { status: "RTO", freightRto: null }, daily] },
     ],
   };
 }
@@ -129,7 +137,11 @@ function dueWhere(now: Date) {
 /** A charge that was fetched for an order another courier carried (or one with no courier name) is wrong: remove it. A number a person typed is never touched. */
 async function clearForeignFreight(shop?: string) {
   await prisma.orderSheet.updateMany({
-    where: { isManual: false, ...(shop ? { shop } : {}), OR: [{ freightForward: { not: null } }, { freightRto: { not: null } }], AND: [{ OR: [{ trackingCompany: null }, { NOT: IS_DELHIVERY }] }] },
+    where: {
+      isManual: false, ...(shop ? { shop } : {}), OR: [{ freightForward: { not: null } }, { freightRto: { not: null } }],
+      // another courier, no courier name, or no tracking id at all: there is no Delhivery charge for it, leave it blank
+      AND: [{ OR: [{ trackingCompany: null }, { NOT: IS_DELHIVERY }, { AND: [{ trackingNo: null }, { awb: null }] }] }],
+    },
     data: { freightForward: null, freightRto: null, freightWeightG: null, freightAt: null, freightNote: null },
   });
 }
@@ -183,33 +195,42 @@ export async function resetFreight(shop: string): Promise<number> {
   return r.count;
 }
 
-// ---------- Delhivery's own tracking status: an order Delhivery returns to origin is RTO ----------
+// ---------- Delhivery's own tracking status: the courier decides RTO and Delivered ----------
 
 const TRACK_BATCH = 25;
 const TRACK_RECHECK_MS = 2 * 3_600_000; // a parcel still on its way is asked again after 2 hours
+const TRACK_UNKNOWN_RECHECK_MS = 24 * 3_600_000; // a tracking id Delhivery does not know is tried again after a day
 const trackWorker = (g as unknown as { __delhiveryTrack?: { running: boolean; pauseUntil: number } }).__delhiveryTrack ??= { running: false, pauseUntil: 0 };
 const TRACK_PAUSE_MS = 5 * 60_000; // after a Delhivery error nothing is asked for 5 minutes (the orders stay due: nothing is marked as checked)
 
 /**
- * Orders sent with Delhivery that are not yet known to be RTO: dispatched (Fulfilled) ones are asked every 2 hours, and an order Shopify calls
- * Delivered is asked once (it may be an RTO that the courier closed as delivered). Delhivery's answer "Delivered" is final.
+ * Orders that have a tracking id (sent with Delhivery, or a number typed in the sheet) and are not yet known to be RTO or delivered by Delhivery:
+ * never asked, or asked before and due again (every 2 hours; 24 hours when Delhivery did not know the id). Cancelled orders are included: an order
+ * cancelled after dispatch whose parcel comes back is an RTO, not a cancellation. Hand-added rows are never asked.
  */
-function trackDueWhere(now: Date, hours = TRACK_RECHECK_MS) {
+function trackDueWhere(now: Date) {
+  const before = (ms: number) => new Date(now.getTime() - ms);
   return {
     isManual: false,
     courierRto: false,
-    status: { in: ["Fulfilled", "Delivered"] },
-    ...IS_DELHIVERY,
+    status: { in: ["Fulfilled", "Delivered", "Cancelled"] },
     AND: [
+      { OR: [{ trackingCompany: { contains: "delhivery" } }, { awb: { not: null } }] },
       { OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
-      { OR: [{ courierCheckedAt: null }, { status: "Fulfilled", OR: [{ courierStatus: null }, { courierStatus: { not: "Delivered" } }], courierCheckedAt: { lt: new Date(now.getTime() - hours) } }] },
+      {
+        OR: [
+          { courierCheckedAt: null },
+          { courierStatus: null, courierCheckedAt: { lt: before(TRACK_UNKNOWN_RECHECK_MS) } },
+          { AND: [{ courierStatus: { not: null } }, { courierStatus: { not: "Delivered" } }], courierCheckedAt: { lt: before(TRACK_RECHECK_MS) } },
+        ],
+      },
     ],
   };
 }
 
-/** One round: asks Delhivery for the status of up to 25 parcels and marks the returned ones RTO. Never throws. */
-export async function processTrackingQueue(deps: Deps = {}): Promise<{ checked: number; rto: number; failed: number; configured: boolean }> {
-  const out = { checked: 0, rto: 0, failed: 0, configured: true };
+/** One round: asks Delhivery for the status of up to 25 parcels. Returned parcels become RTO, delivered ones Delivered. Never throws. */
+export async function processTrackingQueue(deps: Deps = {}): Promise<{ checked: number; rto: number; delivered: number; failed: number; configured: boolean }> {
+  const out = { checked: 0, rto: 0, delivered: 0, failed: 0, configured: true };
   const c = delhiveryConfig(deps.env ?? process.env);
   if (!c.ok) return { ...out, configured: false };
   if (trackWorker.running || Date.now() < trackWorker.pauseUntil) return out;
@@ -234,22 +255,49 @@ export async function processTrackingQueue(deps: Deps = {}): Promise<{ checked: 
       }
     }
     const shops = new Set<string>();
+    const promoted: { shop: string; shopifyOrderId: string }[] = [];
     for (const r of rows) {
       const s = found.get(awbOf(r));
       out.checked++;
       if (!s) {
-        await prisma.orderSheet.update({ where: { id: r.id }, data: { courierCheckedAt: now } });
+        await prisma.orderSheet.update({ where: { id: r.id }, data: { courierCheckedAt: now } }); // Delhivery does not know this id: Shopify's word is used
         continue;
       }
-      const data: Record<string, unknown> = { courierStatus: s.rto ? s.status : s.status.toLowerCase() === "delivered" ? "Delivered" : s.status, courierCheckedAt: now };
+      const data: Record<string, unknown> = { courierStatus: s.status, courierCheckedAt: now };
       if (s.rto) {
+        // confirmed by the courier's tracking: RTO, whatever Shopify says (Delivered, or cancelled afterwards)
         Object.assign(data, { courierRto: true, status: "RTO", remarks: `RTO (${s.status})`, freightAt: null });
         out.rto++;
         shops.add(r.shop);
+      } else if (/^delivered$/i.test(s.status)) {
+        data.courierStatus = "Delivered";
+        if (r.status !== "Cancelled" && r.status !== "Delivered") {
+          Object.assign(data, { status: "Delivered", remarks: "Delivered" });
+          out.delivered++;
+          shops.add(r.shop);
+          promoted.push({ shop: r.shop, shopifyOrderId: r.shopifyOrderId });
+        }
+      } else if (r.status === "Delivered") {
+        // Shopify says delivered but the courier says it is still on its way: not delivered
+        Object.assign(data, { status: "Fulfilled", remarks: `Fulfilled · ${s.status}` });
+        shops.add(r.shop);
+      } else if (r.status === "Fulfilled") {
+        data.remarks = `Fulfilled · ${s.status}`;
       }
       await prisma.orderSheet.update({ where: { id: r.id }, data });
     }
     for (const sh of shops) scheduleSheetPush(sh);
+    // the customer hears "delivered" now that Delhivery has confirmed it (it was held back until then); sent once, never twice
+    if (!deps.env) {
+      for (const p of promoted) {
+        try {
+          const data: any = await gql(p.shop, `query($id: ID!) { order(id: $id) { ${ORDER_SHEET_FIELDS} } }`, { id: `gid://shopify/Order/${p.shopifyOrderId}` });
+          if (data.order) await notifyOrder(p.shop, data.order, { windowMs: 7 * 86_400_000 });
+        } catch {
+          /* the message is optional; the order is already Delivered */
+        }
+      }
+    }
   } finally {
     trackWorker.running = false;
   }

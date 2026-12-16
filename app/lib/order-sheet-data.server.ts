@@ -3,11 +3,13 @@ import { parseItems, SHEET_STATUSES, type SheetStatus } from "./order-map.ts";
 import { addPeriod, bucketOrders, dayParam, earliestStart, parseDay, PERIOD_COUNT, PERIOD_KINDS, type PeriodKind } from "./order-periods.ts";
 import { statusCounts } from "./order-store.server.ts";
 import { profitLoss } from "./profit.ts";
-import { deliveryCharge, type RtoMode } from "./delhivery.ts";
+import { deliveryCharge, hasTracking, type RtoMode } from "./delhivery.ts";
 
 const PAGE_SIZE = 50;
 const rtoMode = (): RtoMode => ((process.env.DELHIVERY_RTO_MODE ?? "sum").trim().toLowerCase() === "replace" ? "replace" : "sum");
-const charge = (r: { status: string; deliveryCharges: number | null; shippingCharge: number | null; freightForward: number | null; freightRto: number | null }) => deliveryCharge(r, rtoMode());
+type ChargeInput = { status: string; deliveryCharges: number | null; shippingCharge: number | null; freightForward: number | null; freightRto: number | null; trackingNo: string | null; trackingNos: string | null; awb: string | null };
+// no tracking id: no Delhivery charge (a charge a person typed still counts)
+const charge = (r: ChargeInput) => deliveryCharge(hasTracking(r) ? r : { ...r, freightForward: null, freightRto: null }, rtoMode());
 
 /**
  * The "Delivery Charges" card: what delivery costs for the orders the page is showing (the same filter: status, search, dates), all pages.
@@ -16,7 +18,7 @@ const charge = (r: { status: string; deliveryCharges: number | null; shippingCha
 export async function deliverySummary(where: Record<string, unknown>) {
   const rows = await prisma.orderSheet.findMany({
     where: { ...where, isManual: false },
-    select: { status: true, deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, trackingNo: true, awb: true },
+    select: { status: true, deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, trackingNo: true, trackingNos: true, awb: true },
     take: 50_000,
   });
   const mode = rtoMode();
@@ -24,7 +26,7 @@ export async function deliverySummary(where: Record<string, unknown>) {
   for (const r of rows) {
     if (r.status === "Cancelled" || !(r.trackingNo || r.awb)) continue;
     out.orders++;
-    const c = deliveryCharge(r, mode);
+    const c = charge(r);
     if (c.value === null) {
       out.missing++;
       continue;
@@ -128,7 +130,7 @@ function toSheetRow(r: Awaited<ReturnType<typeof prisma.orderSheet.findMany>>[nu
         // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
         deliveryCharges: charge(r).value,
         deliverySource: charge(r).source,
-        freightForward: r.freightForward, freightRto: r.freightRto, freightNote: r.freightNote,
+        freightForward: hasTracking(r) ? r.freightForward : null, freightRto: hasTracking(r) ? r.freightRto : null, freightNote: hasTracking(r) ? r.freightNote : null,
         landingPrice: r.landingPrice,
         // filled in by the app: amount - landing price - delivery charges (RTO: minus the delivery charges only; see lib/profit.ts)
         profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: charge(r).value }),

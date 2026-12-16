@@ -31,8 +31,9 @@ test("status: fulfilled is not delivered, unfulfilled is not cancelled", () => {
   assert.equal(computeStatus(node({ ...fulfilled, fulfillments: [{ displayStatus: "DELIVERED" }] })).status, "Delivered");
   assert.equal(computeStatus(node({ displayFulfillmentStatus: "PARTIALLY_FULFILLED" })).status, "Unfulfilled");
   assert.equal(computeStatus(node({ cancelledAt: "2026-11-02T00:00:00Z", displayFulfillmentStatus: "FULFILLED" })).status, "Cancelled");
-  assert.equal(computeStatus(node({ tags: ["RTO"], displayFulfillmentStatus: "FULFILLED" })).status, "RTO");
-  assert.equal(computeStatus(node({ returnStatus: "RETURNED" })).status, "RTO");
+  // RTO is never decided from Shopify (tag, return status): only the courier's tracking confirms it
+  assert.equal(computeStatus(node({ tags: ["RTO"], displayFulfillmentStatus: "FULFILLED" })).status, "Fulfilled");
+  assert.equal(computeStatus(node({ returnStatus: "RETURNED", displayFulfillmentStatus: "FULFILLED" })).status, "Fulfilled");
 });
 
 test("mapping: COD, quantities, address, alternate mobile", () => {
@@ -103,11 +104,17 @@ test("counters count each order once and follow status changes", async () => {
   await mk("5", { tags: ["RTO"], displayFulfillmentStatus: "FULFILLED" });
   await mk("1", {}); // duplicate fetch
   let c = await statusCounts({ shop: SHOP });
-  assert.deepEqual([c.total, c.Unfulfilled, c.Delivered, c.Cancelled, c.RTO, c.Fulfilled], [5, 2, 1, 1, 1, 0]);
+  assert.deepEqual([c.total, c.Unfulfilled, c.Delivered, c.Cancelled, c.RTO, c.Fulfilled], [5, 2, 1, 1, 0, 1], "an RTO tag alone is not an RTO");
+  // the courier's tracking confirms #5 (sent) and #4 (cancelled after dispatch) came back: both are RTO now, and Cancelled holds only the cancelled ones
+  await prisma.orderSheet.updateMany({ where: { shop: SHOP, orderName: { in: ["#4", "#5"] } }, data: { courierRto: true, courierStatus: "RTO" } });
+  await mk("4", { updatedAt: "2026-11-06T00:00:00Z", cancelledAt: "2026-11-02T00:00:00Z" });
+  await mk("5", { updatedAt: "2026-11-06T00:00:00Z", tags: ["RTO"], displayFulfillmentStatus: "FULFILLED", fulfillments: [{ displayStatus: "DELIVERED" }] });
+  c = await statusCounts({ shop: SHOP });
+  assert.deepEqual([c.total, c.Unfulfilled, c.Delivered, c.Cancelled, c.RTO, c.Fulfilled], [5, 2, 1, 0, 2, 0], "Shopify says #5 is delivered and #4 is cancelled, yet both stay RTO; Delivered and Cancelled do not contain RTO");
 
   await mk("2", { updatedAt: "2026-11-05T00:00:00Z", cancelledAt: "2026-11-05T00:00:00Z" });
   c = await statusCounts({ shop: SHOP });
-  assert.deepEqual([c.total, c.Unfulfilled, c.Cancelled], [5, 1, 2]);
+  assert.deepEqual([c.total, c.Unfulfilled, c.Cancelled], [5, 1, 1]);
 });
 
 test("google sheet: 33 columns in order, employee values win, safe parsing", async () => {

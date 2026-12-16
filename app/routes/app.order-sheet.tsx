@@ -322,6 +322,12 @@ export default function OrderSheet() {
     for (const [k, v] of [...p]) if (!v || (k === "page" && v === "1") || (k === "period" && v === "week") || (k === "tab" && v === "overview")) p.delete(k);
     return `?${p.toString()}`;
   };
+  // shortcuts for the date filter (India dates)
+  const now = Date.now();
+  const today = istDay(new Date(now));
+  const yesterday = istDay(new Date(now - 86_400_000));
+  const weekAgo = istDay(new Date(now - 6 * 86_400_000));
+  const monthStart = `${today.slice(0, 8)}01`;
   const cards: [string, number, string][] = [
     ["Total Orders", d.counts.total, ""],
     ["Delivered", d.counts.Delivered, "Delivered"],
@@ -456,7 +462,7 @@ export default function OrderSheet() {
       </div>
       <p className="o-muted os-note">
         {d.from || d.to ? <>Counts are for orders placed {d.from ? `from ${d.from} ` : ""}{d.to ? `to ${d.to}` : ""}{d.q ? ` matching “${d.q}”` : ""}.</> : d.q ? <>Counts are for orders matching “{d.q}”.</> : <>Counts cover all {d.counts.total.toLocaleString()} synced orders.</>}{" "}
-        Each order is in one status only (Fulfilled = sent, not yet delivered).
+        Each order is in one status only. Delivered never includes RTO or Cancelled orders; RTO is set only after Delhivery&apos;s tracking (by the tracking id) confirms the parcel came back, and Cancelled holds only cancelled orders (Fulfilled = sent, not yet delivered).
         {d.sync?.lastSyncAt && <> Last sync {when(d.sync.lastSyncAt)}.</>}
       </p>
 
@@ -489,7 +495,7 @@ export default function OrderSheet() {
             <Form method="post" onSubmit={(e) => { if (!window.confirm("Fetch the Delhivery charge again for ALL dispatched orders? Charges you typed are kept.")) e.preventDefault(); }}>
               <button className="ghost" name="intent" value="freight-reset" disabled={busy}>Recalculate all</button>
             </Form>
-            <span className="o-muted">New dispatched orders get their charge by themselves. Hover the Freight cell of an order to see why one failed.</span>
+            <span className="o-muted">New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Hover the Freight cell of an order to see why one failed.</span>
           </div>
         )}
       </Card>
@@ -546,14 +552,22 @@ export default function OrderSheet() {
           <input name="q" defaultValue={d.q} placeholder="Search order, name, mobile, product, AWB" aria-label="Search orders" style={{ width: 300 }} />
           {d.status && <input type="hidden" name="status" value={d.status} />}
           {d.kind !== "week" && <input type="hidden" name="period" value={d.kind} />}
-          {d.from && <input type="hidden" name="from" value={d.from} />}
-          {d.to && <input type="hidden" name="to" value={d.to} />}
+          <label className="os-date">Order date from <input type="date" name="from" defaultValue={d.from} max={d.to || undefined} aria-label="Order date from" /></label>
+          <label className="os-date">to <input type="date" name="to" defaultValue={d.to} min={d.from || undefined} aria-label="Order date to" /></label>
           <button className="ghost">Search</button>
           {(d.q || d.status || d.from || d.to) && <Link to={link({ q: "", status: "", from: "", to: "", page: "1" })}>Clear</Link>}
         </Form>
         <div className="os-legend">
           {SHEET_STATUSES.map((s) => <span key={s}><i className={`st-${s}`} />{s}</span>)}
         </div>
+      </div>
+      <div className="o-row os-presets" role="group" aria-label="Order date shortcuts">
+        <span className="o-muted">Order date:</span>
+        {([["Today", today, today], ["Yesterday", yesterday, yesterday], ["Last 7 days", weekAgo, today], ["This month", monthStart, today]] as const).map(([label, from, to]) => (
+          <Link key={label} to={link({ from, to, page: "1" })} className={d.from === from && d.to === to ? "on" : ""} preventScrollReset>{label}</Link>
+        ))}
+        {(d.from || d.to) && <Link to={link({ from: "", to: "", page: "1" })} preventScrollReset>All dates</Link>}
+        {(d.from || d.to) && <span className="o-muted">showing orders placed {d.from ? `from ${d.from} ` : ""}{d.to ? `to ${d.to}` : ""} · {d.listed.toLocaleString()} found</span>}
       </div>
 
       <details className="os-export">

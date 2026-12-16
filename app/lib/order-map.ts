@@ -23,22 +23,19 @@ const human = (s: string) => s.toLowerCase().replace(/_/g, " ").replace(/^\w/, (
 /**
  * Status rules (highest priority first):
  *  Cancelled  - order has cancelledAt
- *  RTO        - tagged RTO, or Shopify return status RETURNED / IN_PROGRESS
+ *  RTO        - NEVER decided here. An order is RTO only when the courier's own tracking (Delhivery, looked up by the tracking id) says the parcel
+ *               is returned: see lib/delhivery.server.ts (processTrackingQueue) and lib/order-store.server.ts. A Shopify tag or Shopify's customer-return
+ *               status is not proof of an RTO, so they no longer make an order RTO.
  *  Delivered  - fully fulfilled AND every live fulfillment reports DELIVERED (fulfilled != delivered)
  *  Fulfilled  - fully fulfilled, not (yet) delivered
  *  Unfulfilled- everything else (not fulfilled, partially fulfilled, on hold, payment pending...)
  */
 export function computeStatus(o: any): { status: SheetStatus; remarks: string } {
   const fulfillments: any[] = (o.fulfillments ?? []).filter((f: any) => f?.displayStatus !== "CANCELED");
-  const tags: string[] = o.tags ?? [];
   const ful: string = o.displayFulfillmentStatus ?? "UNFULFILLED";
   const fin: string = o.displayFinancialStatus ?? "";
-  const ret: string = o.returnStatus ?? "";
 
   if (o.cancelledAt) return { status: "Cancelled", remarks: "Cancelled" };
-  if (tags.some((t) => /(^|[^a-z])rto([^a-z]|$)|return(ed)? to origin/i.test(t)) || ret === "RETURNED" || ret === "IN_PROGRESS") {
-    return { status: "RTO", remarks: `RTO${ret ? ` (${human(ret)})` : ""}` };
-  }
   const delivered = fulfillments.length > 0 && fulfillments.every((f) => f.displayStatus === "DELIVERED" || !!f.deliveredAt);
   if (ful === "FULFILLED") {
     if (delivered) return { status: "Delivered", remarks: "Delivered" };
