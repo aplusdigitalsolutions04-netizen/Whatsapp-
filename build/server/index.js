@@ -17,14 +17,14 @@ import path from "node:path";
 import QRCode from "qrcode";
 import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, Browsers, DisconnectReason, downloadMediaMessage } from "@whiskeysockets/baileys";
 import { createDecipheriv, scryptSync, randomBytes, createCipheriv, timingSafeEqual, createHmac, createSign, randomUUID } from "node:crypto";
-import { useRef, useEffect, useState, Fragment as Fragment$1, useCallback } from "react";
+import { useRef, useEffect, useState, Fragment as Fragment$1, useCallback, useMemo } from "react";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { ZipPassThrough, Zip, unzipSync } from "fflate";
 import { fork } from "node:child_process";
 import os from "node:os";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
-import { BellRing, X, ChevronsRight, ChevronsLeft, Menu, LayoutDashboard, MessagesSquare, PackageSearch, ClipboardList, FileSpreadsheet, WandSparkles, SearchCheck, Zap, Sparkles, Smartphone, Plug, ScrollText, Bot, ShoppingBag, AlertTriangle, CheckCircle2, ArrowRight, Users, Phone, ArrowUpRight, ArrowDownRight, Minus, Download, ImagePlus, Store, FileArchive, Play, RotateCcw, Camera, Scissors, Minimize2, Check, Eraser, Crop, Palette, FileImage, ChevronDown, UploadCloud, FolderPlus, Square, Trash2, Search, CloudUpload, Undo2, Sheet, ExternalLink, Plus, RefreshCw, ScanSearch, ImageOff, FileUp } from "lucide-react";
+import { BellRing, X, ChevronsRight, ChevronsLeft, Menu, LayoutDashboard, MessagesSquare, PackageSearch, ClipboardList, FileSpreadsheet, WandSparkles, SearchCheck, Zap, Sparkles, Smartphone, Plug, ScrollText, Bot, ShoppingBag, AlertTriangle, CheckCircle2, ArrowRight, Users, Phone, ArrowUpRight, ArrowDownRight, Minus, Download, ImagePlus, Store, FileArchive, Play, RotateCcw, Camera, Scissors, Minimize2, Check, Eraser, Crop, Palette, FileImage, ChevronDown, UploadCloud, FolderPlus, Square, Trash2, Search, CloudUpload, Undo2, Table2, Sheet, ExternalLink, PinOff, Pin, Plus, RefreshCw, ScanSearch, ImageOff, FileUp } from "lucide-react";
 import { useAppBridge } from "@shopify/app-bridge-react";
 if (process.env.NODE_ENV !== "production") {
   if (!global.prismaGlobal) {
@@ -1250,9 +1250,9 @@ function compose(parts) {
   const body = parts.points ? numbered(parts.points) : "";
   return [parts.intro, body, parts.note, parts.next].map((s) => (s ?? "").trim()).filter(Boolean).join("\n\n");
 }
-function shortDate(iso, locale = "en-IN") {
-  if (!iso) return null;
-  const d = new Date(iso);
+function shortDate(iso2, locale = "en-IN") {
+  if (!iso2) return null;
+  const d = new Date(iso2);
   if (Number.isNaN(d.getTime())) return null;
   return d.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 }
@@ -3811,20 +3811,15 @@ const ORDER_SHEET_FIELDS = `
 const SHEET_STATUSES = ["Unfulfilled", "Fulfilled", "Delivered", "Cancelled", "RTO"];
 const human = (s) => s.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 function computeStatus(o) {
-  var _a2;
   const fulfillments = (o.fulfillments ?? []).filter((f) => (f == null ? void 0 : f.displayStatus) !== "CANCELED");
-  const tags = o.tags ?? [];
   const ful = o.displayFulfillmentStatus ?? "UNFULFILLED";
   const fin = o.displayFinancialStatus ?? "";
-  const ret = o.returnStatus ?? "";
   if (o.cancelledAt) return { status: "Cancelled", remarks: "Cancelled" };
-  if (tags.some((t) => /(^|[^a-z])rto([^a-z]|$)|return(ed)? to origin/i.test(t)) || ret === "RETURNED" || ret === "IN_PROGRESS") {
-    return { status: "RTO", remarks: `RTO${ret ? ` (${human(ret)})` : ""}` };
-  }
   const delivered = fulfillments.length > 0 && fulfillments.every((f) => f.displayStatus === "DELIVERED" || !!f.deliveredAt);
   if (ful === "FULFILLED") {
     if (delivered) return { status: "Delivered", remarks: "Delivered" };
-    const last = (_a2 = fulfillments[fulfillments.length - 1]) == null ? void 0 : _a2.displayStatus;
+    const open = fulfillments.find((f) => !(f.displayStatus === "DELIVERED" || f.deliveredAt)) ?? fulfillments[fulfillments.length - 1];
+    const last = open == null ? void 0 : open.displayStatus;
     return { status: "Fulfilled", remarks: `Fulfilled${last && last !== "FULFILLED" ? ` · ${human(last)}` : ""}` };
   }
   const parts = ["Unfulfilled"];
@@ -3865,8 +3860,10 @@ function mapShopifyOrder(o) {
   var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
   const ship = o.shippingAddress ?? {};
   const { status, remarks } = computeStatus(o);
-  const fulfillments = o.fulfillments ?? [];
-  const tracking = fulfillments.flatMap((f) => f.trackingInfo ?? []).find((t) => t == null ? void 0 : t.number);
+  const fulfillments = (o.fulfillments ?? []).filter((f) => (f == null ? void 0 : f.displayStatus) !== "CANCELED");
+  const trackings = fulfillments.flatMap((f) => f.trackingInfo ?? []).filter((t) => t == null ? void 0 : t.number);
+  const tracking = trackings[0];
+  const trackingNos = [...new Set(trackings.map((t) => String(t.number).trim()))].join(", ");
   const items = ((_a2 = o.lineItems) == null ? void 0 : _a2.nodes) ?? [];
   const live = items.filter((i) => (i.currentQuantity ?? i.quantity) > 0);
   const phones = [ship.phone, o.phone, (_c = (_b = o.customer) == null ? void 0 : _b.defaultPhoneNumber) == null ? void 0 : _c.phoneNumber, (_d = o.billingAddress) == null ? void 0 : _d.phone].filter(Boolean);
@@ -3902,6 +3899,7 @@ function mapShopifyOrder(o) {
     status,
     remarks,
     trackingNo: (tracking == null ? void 0 : tracking.number) ?? null,
+    trackingNos: trackingNos || null,
     trackingCompany: (tracking == null ? void 0 : tracking.company) ?? null,
     dispatchDateShopify: dispatched ? new Date(dispatched) : null,
     shippingCharge: shipCharge != null ? Number(shipCharge) : null,
@@ -3918,17 +3916,136 @@ const orderMap = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProp
   parseItems,
   paymentType
 }, Symbol.toStringTag, { value: "Module" }));
+function delhiveryConfig(env) {
+  const token = (env.DELHIVERY_API_TOKEN ?? "").trim();
+  const originPin = (env.DELHIVERY_ORIGIN_PIN ?? "").replace(/\D/g, "");
+  const missing = [];
+  if (!token) missing.push("DELHIVERY_API_TOKEN");
+  if (originPin.length !== 6) missing.push("DELHIVERY_ORIGIN_PIN");
+  if (missing.length) return { ok: false, missing };
+  const w = Number(env.DELHIVERY_DEFAULT_WEIGHT_G);
+  return {
+    ok: true,
+    cfg: {
+      token,
+      originPin,
+      defaultWeightG: Number.isFinite(w) && w > 0 ? Math.round(w) : 500,
+      mode: (env.DELHIVERY_MODE ?? "S").trim().toUpperCase() === "E" ? "E" : "S",
+      base: (env.DELHIVERY_API_BASE ?? "https://track.delhivery.com").trim().replace(/\/+$/, ""),
+      amountField: (env.DELHIVERY_AMOUNT_FIELD ?? "total_amount").trim() || "total_amount",
+      rtoMode: (env.DELHIVERY_RTO_MODE ?? "sum").trim().toLowerCase() === "replace" ? "replace" : "sum"
+    }
+  };
+}
+const GRAMS = { GRAMS: 1, KILOGRAMS: 1e3, OUNCES: 28.3495, POUNDS: 453.592 };
+function orderWeightG(items, defaultG) {
+  var _a2, _b;
+  let total = 0;
+  for (const i of items) {
+    const q = Math.max(0, Number(i.quantity) || 0);
+    const v = Number((_a2 = i.weight) == null ? void 0 : _a2.value);
+    const per = Number.isFinite(v) && v > 0 ? v * (GRAMS[String(((_b = i.weight) == null ? void 0 : _b.unit) ?? "GRAMS").toUpperCase()] ?? 1) : defaultG;
+    total += q * per;
+  }
+  return Math.max(1, Math.round(total));
+}
+function estimateUrl(cfg, r) {
+  const q = new URLSearchParams({
+    md: cfg.mode,
+    ss: r.status,
+    d_pin: r.destPin,
+    o_pin: cfg.originPin,
+    cgm: String(r.weightG),
+    pt: r.cod ? "COD" : "Pre-paid",
+    cod: String(r.cod ? Math.max(0, Math.round(r.codAmount)) : 0)
+  });
+  return `${cfg.base}/api/kinko/v1/invoice/charges/.json?${q.toString()}`;
+}
+const num$2 = (v) => {
+  const n = typeof v === "string" ? Number(v.replace(/,/g, "")) : Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+function parseEstimate(json2, amountField = "total_amount") {
+  const o = Array.isArray(json2) ? json2[0] : json2;
+  if (!o || typeof o !== "object") return null;
+  const parts = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (/^charge_/i.test(k) && num$2(v) !== null) parts[k] = num$2(v);
+  }
+  const chosen = num$2(o[amountField]) ?? num$2(o.total_amount) ?? num$2(o.gross_amount);
+  const fromParts = Object.values(parts).reduce((a, b) => a + b, 0);
+  const amount = chosen ?? (Object.keys(parts).length ? fromParts : null);
+  if (amount === null || amount < 0) return null;
+  return { amount: Math.round(amount * 100) / 100, zone: String(o.zone ?? o.charged_zone ?? "").slice(0, 12), parts };
+}
+function freightPlan(o, weightG) {
+  if (o.status === "Cancelled") return { forward: null, rto: null, skip: "cancelled" };
+  const pin = String(o.pinCode ?? "").replace(/\D/g, "");
+  if (pin.length !== 6) return { forward: null, rto: null, skip: "no 6 digit pincode on the order" };
+  const isRto = o.status === "RTO";
+  const cod = o.paymentType === "COD" && !isRto;
+  return {
+    forward: { destPin: pin, weightG, status: "Delivered", cod, codAmount: o.amount ?? 0 },
+    rto: isRto ? { destPin: pin, weightG, status: "RTO", cod: false, codAmount: 0 } : null
+  };
+}
+const hasTracking = (r) => !!(String(r.trackingNo ?? "").trim() || String(r.trackingNos ?? "").trim() || String(r.awb ?? "").trim());
+const n2 = (x) => Math.round(x * 100) / 100;
+function deliveryCharge(r, rtoMode2 = "sum") {
+  if (typeof r.deliveryCharges === "number" && Number.isFinite(r.deliveryCharges)) return { value: r.deliveryCharges, source: "manual" };
+  const fwd = typeof r.freightForward === "number" ? r.freightForward : null;
+  const rto = typeof r.freightRto === "number" ? r.freightRto : null;
+  if (fwd !== null || rto !== null) {
+    if (r.status === "RTO") {
+      if (rto === null) return { value: null, source: "" };
+      return { value: n2(rtoMode2 === "replace" ? rto : (fwd ?? 0) + rto), source: "delhivery" };
+    }
+    return fwd === null ? { value: null, source: "" } : { value: fwd, source: "delhivery" };
+  }
+  return { value: null, source: "" };
+}
+const trackUrl = (cfg, awbs) => `${cfg.base}/api/v1/packages/json/?waybill=${awbs.map(encodeURIComponent).join(",")}`;
+function isRtoStatus(status, statusType) {
+  const s = String(status ?? "");
+  if (/rvp|reverse/i.test(s)) return false;
+  return /(^|[^a-z])rto([^a-z]|$)|return(ed)?( to)? ?(origin|shipper|seller)?/i.test(s) || String(statusType ?? "").toUpperCase() === "RT";
+}
+function parseTracking(json2) {
+  const data = json2 == null ? void 0 : json2.ShipmentData;
+  if (!Array.isArray(data)) return [];
+  const out = [];
+  for (const d of data) {
+    const sh = d == null ? void 0 : d.Shipment;
+    const awb = String((sh == null ? void 0 : sh.AWB) ?? (sh == null ? void 0 : sh.Waybill) ?? "").trim();
+    const st = (sh == null ? void 0 : sh.Status) ?? {};
+    const status = String(st.Status ?? "").trim();
+    if (!awb || !status) continue;
+    const statusType = String(st.StatusType ?? "").trim();
+    out.push({ awb, status, statusType, rto: isRtoStatus(status, statusType) });
+  }
+  return out;
+}
+function applyCourier(data, known, env = process.env) {
+  if (known == null ? void 0 : known.courierRto) return { ...data, status: "RTO", remarks: `RTO (${known.courierStatus ?? "Delhivery"})` };
+  if (!delhiveryConfig(env).ok || !/delhivery/i.test(data.trackingCompany ?? "")) return data;
+  if ((known == null ? void 0 : known.courierStatus) === "Delivered" && (data.status === "Delivered" || data.status === "Fulfilled")) return { ...data, status: "Delivered", remarks: "Delivered" };
+  const unknownToDelhivery = !!(known == null ? void 0 : known.courierCheckedAt) && !known.courierStatus;
+  if (data.status === "Delivered" && !unknownToDelhivery) {
+    return { ...data, status: "Fulfilled", remarks: (known == null ? void 0 : known.courierStatus) ? `Fulfilled · ${known.courierStatus}` : "Fulfilled · Waiting for Delhivery to confirm delivery" };
+  }
+  return data;
+}
 async function upsertOrder(shop, m) {
   const { shopifyOrderId, ...fields } = m;
-  const data = { ...fields, syncedAt: /* @__PURE__ */ new Date() };
   const stale = m.shopifyUpdatedAt ? { OR: [{ shopifyUpdatedAt: null }, { shopifyUpdatedAt: { lte: m.shopifyUpdatedAt } }] } : {};
   try {
-    await prisma.orderSheet.create({ data: { shop, shopifyOrderId, ...data } });
+    await prisma.orderSheet.create({ data: { shop, shopifyOrderId, ...applyCourier(fields, null), syncedAt: /* @__PURE__ */ new Date() } });
     return "created";
   } catch (e) {
     if (e.code !== "P2002") throw e;
   }
-  const r = await prisma.orderSheet.updateMany({ where: { shop, shopifyOrderId, ...stale }, data });
+  const known = await prisma.orderSheet.findUnique({ where: { shop_shopifyOrderId: { shop, shopifyOrderId } }, select: { courierRto: true, courierStatus: true, courierCheckedAt: true } });
+  const r = await prisma.orderSheet.updateMany({ where: { shop, shopifyOrderId, ...stale }, data: { ...applyCourier(fields, known), syncedAt: /* @__PURE__ */ new Date() } });
   return r.count ? "updated" : "skipped";
 }
 async function statusCounts(where) {
@@ -3936,6 +4053,12 @@ async function statusCounts(where) {
   const by = Object.fromEntries(SHEET_STATUSES.map((s) => [s, 0]));
   for (const r of rows) by[r.status] = r._count._all;
   return { total: Object.values(by).reduce((a, b) => a + b, 0), ...by };
+}
+const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
+function istDay(d) {
+  if (!d) return "";
+  const x = d instanceof Date ? d : new Date(d);
+  return Number.isNaN(x.getTime()) ? "" : fmt.format(x);
 }
 const PERIOD_KINDS = ["day", "week", "month", "year"];
 const PERIOD_COUNT = { day: 14, week: 12, month: 12, year: 5 };
@@ -4041,93 +4164,6 @@ function rollingWindows(orders, n, now = /* @__PURE__ */ new Date()) {
   }
   return rows;
 }
-function delhiveryConfig(env) {
-  const token = (env.DELHIVERY_API_TOKEN ?? "").trim();
-  const originPin = (env.DELHIVERY_ORIGIN_PIN ?? "").replace(/\D/g, "");
-  const missing = [];
-  if (!token) missing.push("DELHIVERY_API_TOKEN");
-  if (originPin.length !== 6) missing.push("DELHIVERY_ORIGIN_PIN");
-  if (missing.length) return { ok: false, missing };
-  const w = Number(env.DELHIVERY_DEFAULT_WEIGHT_G);
-  return {
-    ok: true,
-    cfg: {
-      token,
-      originPin,
-      defaultWeightG: Number.isFinite(w) && w > 0 ? Math.round(w) : 500,
-      mode: (env.DELHIVERY_MODE ?? "S").trim().toUpperCase() === "E" ? "E" : "S",
-      base: (env.DELHIVERY_API_BASE ?? "https://track.delhivery.com").trim().replace(/\/+$/, ""),
-      amountField: (env.DELHIVERY_AMOUNT_FIELD ?? "total_amount").trim() || "total_amount",
-      rtoMode: (env.DELHIVERY_RTO_MODE ?? "sum").trim().toLowerCase() === "replace" ? "replace" : "sum"
-    }
-  };
-}
-const GRAMS = { GRAMS: 1, KILOGRAMS: 1e3, OUNCES: 28.3495, POUNDS: 453.592 };
-function orderWeightG(items, defaultG) {
-  var _a2, _b;
-  let total = 0;
-  for (const i of items) {
-    const q = Math.max(0, Number(i.quantity) || 0);
-    const v = Number((_a2 = i.weight) == null ? void 0 : _a2.value);
-    const per = Number.isFinite(v) && v > 0 ? v * (GRAMS[String(((_b = i.weight) == null ? void 0 : _b.unit) ?? "GRAMS").toUpperCase()] ?? 1) : defaultG;
-    total += q * per;
-  }
-  return Math.max(1, Math.round(total));
-}
-function estimateUrl(cfg, r) {
-  const q = new URLSearchParams({
-    md: cfg.mode,
-    ss: r.status,
-    d_pin: r.destPin,
-    o_pin: cfg.originPin,
-    cgm: String(r.weightG),
-    pt: r.cod ? "COD" : "Pre-paid",
-    cod: String(r.cod ? Math.max(0, Math.round(r.codAmount)) : 0)
-  });
-  return `${cfg.base}/api/kinko/v1/invoice/charges/.json?${q.toString()}`;
-}
-const num$2 = (v) => {
-  const n = typeof v === "string" ? Number(v.replace(/,/g, "")) : Number(v);
-  return Number.isFinite(n) ? n : null;
-};
-function parseEstimate(json2, amountField = "total_amount") {
-  const o = Array.isArray(json2) ? json2[0] : json2;
-  if (!o || typeof o !== "object") return null;
-  const parts = {};
-  for (const [k, v] of Object.entries(o)) {
-    if (/^charge_/i.test(k) && num$2(v) !== null) parts[k] = num$2(v);
-  }
-  const chosen = num$2(o[amountField]) ?? num$2(o.total_amount) ?? num$2(o.gross_amount);
-  const fromParts = Object.values(parts).reduce((a, b) => a + b, 0);
-  const amount = chosen ?? (Object.keys(parts).length ? fromParts : null);
-  if (amount === null || amount < 0) return null;
-  return { amount: Math.round(amount * 100) / 100, zone: String(o.zone ?? o.charged_zone ?? "").slice(0, 12), parts };
-}
-function freightPlan(o, weightG) {
-  if (o.status === "Cancelled") return { forward: null, rto: null, skip: "cancelled" };
-  const pin = String(o.pinCode ?? "").replace(/\D/g, "");
-  if (pin.length !== 6) return { forward: null, rto: null, skip: "no 6 digit pincode on the order" };
-  const isRto = o.status === "RTO";
-  const cod = o.paymentType === "COD" && !isRto;
-  return {
-    forward: { destPin: pin, weightG, status: "Delivered", cod, codAmount: o.amount ?? 0 },
-    rto: isRto ? { destPin: pin, weightG, status: "RTO", cod: false, codAmount: 0 } : null
-  };
-}
-const n2 = (x) => Math.round(x * 100) / 100;
-function deliveryCharge(r, rtoMode2 = "sum") {
-  if (typeof r.deliveryCharges === "number" && Number.isFinite(r.deliveryCharges)) return { value: r.deliveryCharges, source: "manual" };
-  const fwd = typeof r.freightForward === "number" ? r.freightForward : null;
-  const rto = typeof r.freightRto === "number" ? r.freightRto : null;
-  if (fwd !== null || rto !== null) {
-    if (r.status === "RTO") {
-      if (rto === null) return { value: null, source: "" };
-      return { value: n2(rtoMode2 === "replace" ? rto : (fwd ?? 0) + rto), source: "delhivery" };
-    }
-    return fwd === null ? { value: null, source: "" } : { value: fwd, source: "delhivery" };
-  }
-  return { value: null, source: "" };
-}
 const num$1 = (n) => typeof n === "number" && Number.isFinite(n) ? n : null;
 const round2 = (n) => Math.round(n * 100) / 100 + 0;
 function profitLoss(i) {
@@ -4138,6 +4174,7 @@ function profitLoss(i) {
   const amount = num$1(i.amount);
   const landing = num$1(i.landingPrice);
   if (amount === null || landing === null) return null;
+  if (delivery === null && (status === "Fulfilled" || status === "Delivered")) return null;
   return round2(amount - landing - (delivery ?? 0));
 }
 const profitTone = (v) => {
@@ -4181,7 +4218,7 @@ const SHEET_HEADERS = [
 ];
 const ITEM_NO_COL = "AE";
 const REMARKS_COL = "W";
-const day$1 = (d) => d ? d.toISOString().slice(0, 10) : "";
+const day$1 = (d) => istDay(d);
 const text$1 = (s) => s ?? "";
 function itemsOf(r) {
   const items = parseItems(r.items);
@@ -4202,7 +4239,7 @@ function rowToValues(r, index = 0, rtoMode2 = "sum") {
     sub[30] = itemCells[1];
     return sub;
   }
-  const dc = deliveryCharge({ status: r.status, deliveryCharges: r.deliveryCharges, shippingCharge: r.shippingCharge, freightForward: r.freightForward, freightRto: r.freightRto }, rtoMode2).value;
+  const dc = deliveryCharge({ status: r.status, deliveryCharges: r.deliveryCharges, shippingCharge: r.shippingCharge, freightForward: hasTracking(r) ? r.freightForward : null, freightRto: hasTracking(r) ? r.freightRto : null }, rtoMode2).value;
   return [
     day$1(r.callDate),
     text$1(r.employeeName),
@@ -4229,14 +4266,14 @@ function rowToValues(r, index = 0, rtoMode2 = "sum") {
     remarks,
     text$1(r.employeeRemark),
     day$1(r.dispatchDate ?? r.dispatchDateShopify),
-    text$1(r.awb ?? r.trackingNo),
+    text$1(r.awb ?? r.trackingNos ?? r.trackingNo),
     dc ?? "",
     r.landingPrice ?? "",
     profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: dc }) ?? "",
     itemCells[0],
     itemCells[1],
-    r.freightForward ?? "",
-    r.freightRto ?? ""
+    (hasTracking(r) ? r.freightForward : null) ?? "",
+    (hasTracking(r) ? r.freightRto : null) ?? ""
   ];
 }
 const sheetRows = (r, rtoMode2 = "sum") => Array.from({ length: sheetRowCount(r) }, (_, i) => rowToValues(r, i, rtoMode2));
@@ -4261,7 +4298,7 @@ const PROFIT_COLOR = { profit: "#C9EBC5", loss: "#F6C7C1" };
 const PROFIT_TEXT_COLOR = { profit: "#14602A", loss: "#9A2417" };
 const HEADER_ROW = 4;
 const FIRST_DATA_ROW = 5;
-const COUNTER_LABELS = ["Total Orders", "Delivered", "Unfulfilled", "Cancelled", "RTO (Returns)"];
+const COUNTER_LABELS = ["Total Orders", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO (Returns)"];
 function counterFormulas() {
   const w = `${REMARKS_COL}${FIRST_DATA_ROW}:${REMARKS_COL}`;
   const n = `${ITEM_NO_COL}${FIRST_DATA_ROW}:${ITEM_NO_COL}`;
@@ -4269,20 +4306,21 @@ function counterFormulas() {
   return [
     `=COUNTIF(${n},1)`,
     `=${c("Delivered*")}`,
+    `=${c("Fulfilled*")}`,
     `=${c("Unfulfilled*")}+${c("Partially*")}+${c("On hold*")}+${c("Scheduled*")}`,
     `=${c("Cancelled*")}`,
     `=${c("RTO*")}`
   ];
 }
-const COUNTER_COLORS = ["#EDE5D8", "#DCECF5", "#FDEED6", "#F7D9D5", "#EADCEE"];
+const COUNTER_COLORS = ["#EDE5D8", "#DCECF5", "#E4F2E1", "#FDEED6", "#F7D9D5", "#FF6A5A"];
 const WEEKLY_WEEKS = 4;
-const WEEKLY_FIRST_COL = 7;
-const WEEKLY_COLS_PER_WEEK = 5;
-const WEEK_NAMES = ["Total", "Delivered", "Unfulfilled", "Cancelled", "RTO"];
+const WEEKLY_FIRST_COL = 8;
+const WEEKLY_COLS_PER_WEEK = 6;
+const WEEK_NAMES = ["Total", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO"];
 function weeklyCounters(orders, now = /* @__PURE__ */ new Date(), weeks = WEEKLY_WEEKS) {
   return rollingWindows(orders, weeks, now).map((w, i) => ({
     label: `${i === 0 ? "Last 7 days · " : i === 1 ? "Previous 7 days · " : ""}${w.label}`,
-    counts: [w.total, w.Delivered, w.Unfulfilled, w.Cancelled, w.RTO]
+    counts: [w.total, w.Delivered, w.Fulfilled, w.Unfulfilled, w.Cancelled, w.RTO]
   }));
 }
 function weeklyGrid(cells) {
@@ -4290,7 +4328,7 @@ function weeklyGrid(cells) {
   const row2 = [];
   const row3 = [];
   for (const c of cells) {
-    row1.push(c.label, "", "", "", "");
+    row1.push(c.label, ...Array(WEEKLY_COLS_PER_WEEK - 1).fill(""));
     row2.push(...WEEK_NAMES);
     row3.push(...c.counts);
   }
@@ -4303,7 +4341,7 @@ function appsScriptCode(token) {
   const formulas = JSON.stringify(counterFormulas());
   return [
     "// ShopPilot: receives orders from your app and writes them into this sheet.",
-    "// Layout: all-time counters in rows 1-2 (A:E), last-7-days counters in rows 1-3 (G onward), headers in row 4, orders from row 5.",
+    "// Layout: all-time counters in rows 1-2 (A:F), last-7-days counters in rows 1-3 (H onward), headers in row 4, orders from row 5.",
     `var TOKEN = '${token}';`,
     `var LABELS = ${labels};`,
     `var COLORS = ${colors};`,
@@ -4328,20 +4366,21 @@ function appsScriptCode(token) {
     "    for (var i = 0; i < COLORS.length; i++) sh.getRange(1, i + 1, 2, 1).setBackground(COLORS[i]);",
     "",
     "    // 7-day counters (last 7 days first) to the right of the all-time ones: label, names, numbers",
-    "    var weeks = d.weekly || [];",
+    "    var weeks = d.weeklyFull || d.weekly || [];",
     "    for (var w = 0; w < weeks.length; w++) {",
-    "      var c0 = 7 + w * 5;",
-    "      var lab = sh.getRange(1, c0, 1, 5);",
+    `      var c0 = ${WEEKLY_FIRST_COL} + w * ${WEEKLY_COLS_PER_WEEK};`,
+    `      var lab = sh.getRange(1, c0, 1, ${WEEKLY_COLS_PER_WEEK});`,
     "      lab.merge();",
     "      lab.setValue(weeks[w][0]).setFontWeight('bold').setFontSize(10).setBackground('#EDE5D8').setFontColor('#38291F').setHorizontalAlignment('center');",
-    "      sh.getRange(2, c0, 1, 5).setValues([WEEK_NAMES]).setFontSize(9).setFontColor('#66584C').setHorizontalAlignment('center').setBackgrounds([COLORS]);",
-    "      sh.getRange(3, c0, 1, 5).setValues([weeks[w].slice(1)]).setFontWeight('bold').setFontSize(14).setFontColor('#38291F').setHorizontalAlignment('center').setBackgrounds([COLORS]);",
+    `      sh.getRange(2, c0, 1, ${WEEKLY_COLS_PER_WEEK}).setValues([WEEK_NAMES]).setFontSize(9).setFontColor('#66584C').setHorizontalAlignment('center').setBackgrounds([COLORS]);`,
+    `      sh.getRange(3, c0, 1, ${WEEKLY_COLS_PER_WEEK}).setValues([weeks[w].slice(1)]).setFontWeight('bold').setFontSize(14).setFontColor('#38291F').setHorizontalAlignment('center').setBackgrounds([COLORS]);`,
     "    }",
     "",
     "    // Header row",
     "    sh.getRange(4, 1, 1, cols).setNumberFormat('@').setValues([d.headers])",
     "      .setFontWeight('bold').setBackground('#EDE5D8').setFontColor('#38291F');",
     "    sh.setFrozenRows(4);",
+    "    sh.setFrozenColumns(3); // Call Date, Employee Name, Order ID stay visible when scrolling sideways",
     "",
     "    // Orders",
     "    var last = sh.getLastRow();",
@@ -4362,7 +4401,7 @@ function appsScriptCode(token) {
     "",
     "function addColours(sh, cols) {",
     "  var range = sh.getRange(5, 1, Math.max(sh.getMaxRows() - 4, 1), cols);",
-    "  var defs = [['^Cancelled', '#F7D9D5'], ['^RTO', '#EADCEE'], ['^Delivered', '#DCECF5'],",
+    "  var defs = [['^Cancelled', '#F7D9D5'], ['^RTO', '#FF6A5A'], ['^Delivered', '#DCECF5'],",
     "              ['^Fulfilled', '#E4F2E1'], ['^(Unfulfilled|Partially|On hold|Scheduled)', '#FDEED6']];",
     "  var rules = defs.map(function (x) {",
     "    return SpreadsheetApp.newConditionalFormatRule()",
@@ -4508,7 +4547,7 @@ async function ensureTabs(token, id2) {
 async function format(token, id2, dataId, oldRules) {
   const rules = [
     ["^Cancelled", "#F7D9D5"],
-    ["^RTO", "#EADCEE"],
+    ["^RTO", "#FF6A5A"],
     ["^Delivered", "#DCECF5"],
     ["^Fulfilled", "#E4F2E1"],
     ["^(Unfulfilled|Partially|On hold|Scheduled)", "#FDEED6"]
@@ -4533,9 +4572,12 @@ async function format(token, id2, dataId, oldRules) {
       requests: [
         // drop rules from an older layout so colours never land on the wrong rows
         ...Array.from({ length: oldRules }, () => ({ deleteConditionalFormatRule: { sheetId: dataId, index: 0 } })),
-        { updateSheetProperties: { properties: { sheetId: dataId, gridProperties: { frozenRowCount: HEADER_ROW } }, fields: "gridProperties.frozenRowCount" } },
-        { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 1, endColumnIndex: 5 }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 10, foregroundColor: rgb("#66584C") } } }, fields: "userEnteredFormat.textFormat" } },
-        { repeatCell: { range: { sheetId: dataId, startRowIndex: 1, endRowIndex: 2, endColumnIndex: 5 }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 18, foregroundColor: rgb("#38291F") }, horizontalAlignment: "LEFT" } }, fields: "userEnteredFormat(textFormat,horizontalAlignment)" } },
+        // the counter blocks moved (Fulfilled was added): forget the old merged cells and colours to the right of the all-time counters
+        { unmergeCells: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 3, startColumnIndex: 0, endColumnIndex: 33 } } },
+        { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 3, startColumnIndex: COUNTER_LABELS.length, endColumnIndex: 33 }, cell: { userEnteredFormat: {} }, fields: "userEnteredFormat" } },
+        { updateSheetProperties: { properties: { sheetId: dataId, gridProperties: { frozenRowCount: HEADER_ROW, frozenColumnCount: 3 } }, fields: "gridProperties.frozenRowCount,gridProperties.frozenColumnCount" } },
+        { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 1, endColumnIndex: COUNTER_LABELS.length }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 10, foregroundColor: rgb("#66584C") } } }, fields: "userEnteredFormat.textFormat" } },
+        { repeatCell: { range: { sheetId: dataId, startRowIndex: 1, endRowIndex: 2, endColumnIndex: COUNTER_LABELS.length }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 18, foregroundColor: rgb("#38291F") }, horizontalAlignment: "LEFT" } }, fields: "userEnteredFormat(textFormat,horizontalAlignment)" } },
         ...COUNTER_COLORS.map((c, i) => ({ repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 2, startColumnIndex: i, endColumnIndex: i + 1 }, cell: { userEnteredFormat: { backgroundColor: rgb(c) } }, fields: "userEnteredFormat.backgroundColor" } })),
         { repeatCell: { range: { sheetId: dataId, startRowIndex: HEADER_ROW - 1, endRowIndex: HEADER_ROW }, cell: { userEnteredFormat: { backgroundColor: rgb("#EDE5D8"), textFormat: { bold: true, foregroundColor: rgb("#38291F") } } }, fields: "userEnteredFormat(backgroundColor,textFormat)" } },
         plRule(">", PROFIT_COLOR.profit, PROFIT_TEXT_COLOR.profit, 0),
@@ -4598,7 +4640,9 @@ async function pushOrders(shop) {
         tab: TAB,
         headers: [...SHEET_HEADERS],
         rows: all.flatMap((r) => sheetRows(r, rtoMode$1())),
-        weekly: weeklyCounters(all).map((w) => [w.label, ...w.counts])
+        // Scripts pasted before the Fulfilled counter existed read `weekly` (5 numbers); the new script reads `weeklyFull` (6 numbers).
+        weekly: weeklyCounters(all).map((w) => [w.label, ...w.counts.filter((_, i) => i !== 2)]),
+        weeklyFull: weeklyCounters(all).map((w) => [w.label, ...w.counts])
       });
       await prisma.googleSheetConfig.update({ where: { shop }, data: { lastPushAt: /* @__PURE__ */ new Date(), lastPushRows: all.length, lastError: null, formatted: true } });
       await logEvent({ shop, source: "shopify", event: "sheet_push", detail: `${all.length} rows (script)` });
@@ -4613,9 +4657,10 @@ async function pushOrders(shop) {
     updateTask(shop, "sheet", { label: `Sending ${values.length.toLocaleString()} orders to Google Sheet` });
     const sid = cfg.spreadsheetId;
     const enc = encodeURIComponent;
-    await api$2(token, `${sid}/values/${enc(`'${TAB}'!A1:E2`)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: [[...COUNTER_LABELS], counterFormulas()] } });
+    await api$2(token, `${sid}/values/${enc(`'${TAB}'!A1:F2`)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: [[...COUNTER_LABELS], counterFormulas()] } });
     await api$2(token, `${sid}/values/${enc(`'${TAB}'!A3:AG3`)}:clear`, { method: "POST", body: {} });
-    await api$2(token, `${sid}/values/${enc(`'${TAB}'!G1:Z3`)}?valueInputOption=RAW`, { method: "PUT", body: { values: weeklyGrid(weeklyCounters(rows)) } });
+    await api$2(token, `${sid}/values/${enc(`'${TAB}'!G1:G2`)}:clear`, { method: "POST", body: {} });
+    await api$2(token, `${sid}/values/${enc(`'${TAB}'!H1:AE3`)}?valueInputOption=RAW`, { method: "PUT", body: { values: weeklyGrid(weeklyCounters(rows)) } });
     await api$2(token, `${sid}/values/${enc(dataRange(TAB, HEADER_ROW, HEADER_ROW))}?valueInputOption=RAW`, { method: "PUT", body: { values: [[...SHEET_HEADERS]] } });
     await api$2(token, `${sid}/values/${enc(`'${TAB}'!A${FIRST_DATA_ROW}:AG`)}:clear`, { method: "POST", body: {} });
     for (let i = 0; i < values.length; i += CHUNK$1) {
@@ -4666,7 +4711,7 @@ const MIN = 6e4;
 const NEW_ORDER_MS = 60 * MIN;
 const FRESH_SHIPMENT_MS = 2 * 60 * MIN;
 const FRESH_DELIVERY_MS = 24 * 60 * MIN;
-const when$2 = (iso) => iso ? new Date(iso).getTime() : 0;
+const when$2 = (iso2) => iso2 ? new Date(iso2).getTime() : 0;
 function itemsText(o) {
   var _a2;
   const items = (((_a2 = o.lineItems) == null ? void 0 : _a2.nodes) ?? []).filter((i) => (i.currentQuantity ?? i.quantity ?? 0) > 0);
@@ -4800,6 +4845,10 @@ async function notifyOrder(shop, node, opts = {}) {
     if (!s.orderMessages) return;
     const { phone, notices: due } = buildOrderNotices(node, Date.now(), { ...opts, askConfirmation: s.orderConfirmFlow });
     let notices = due;
+    if (notices.some((n) => n.kind === "delivered")) {
+      const row = await prisma.orderSheet.findFirst({ where: { shop, shopifyOrderId: String(node.legacyResourceId ?? String(node.id).split("/").pop()) }, select: { status: true } });
+      if (row && row.status !== "Delivered") notices = notices.filter((n) => n.kind !== "delivered");
+    }
     if (!notices.length) return;
     if (!phone) {
       await logEvent({ shop, source: "bot", event: "order_notice_no_phone", detail: `${node == null ? void 0 : node.name}: no valid phone number on the order` });
@@ -5210,6 +5259,8 @@ function startImsWorker() {
 const BATCH = 10;
 const TICK_MS = 1e4;
 const RETRY_AFTER_MS = 30 * 6e4;
+const REFRESH_AFTER_MS = 24 * 36e5;
+const REFRESH_WINDOW_MS = 60 * 864e5;
 const GAP_MS = 250;
 const TIMEOUT_MS = 15e3;
 const g$5 = globalThis;
@@ -5266,7 +5317,8 @@ async function fetchFreightForRow(row, cfg, deps = {}) {
     await prisma.orderSheet.update({ where: { id: row.id }, data: { freightAt: now, freightNote: `not fetched: ${plan.skip}` } });
     return "skipped";
   }
-  const needForward = row.freightForward === null || plan.rto !== null && row.freightRto === null;
+  const refresh = !!row.freightAt && Date.now() - row.freightAt.getTime() >= REFRESH_AFTER_MS - 6e4 && row.freightForward !== null;
+  const needForward = refresh || row.freightForward === null || plan.rto !== null && row.freightRto === null;
   const data = { freightAt: now, freightWeightG: w.grams };
   const notes = [];
   if (w.note) notes.push(w.note);
@@ -5280,7 +5332,7 @@ async function fetchFreightForRow(row, cfg, deps = {}) {
     if (f.zone) notes.push(`zone ${f.zone}`);
     await (deps.sleep ?? sleepMs)(GAP_MS);
   }
-  if (plan.rto && row.freightRto === null) {
+  if (plan.rto && (refresh || row.freightRto === null)) {
     const r = await fetchEstimate(cfg, plan.rto, deps.fetchFn);
     if (!r.ok) {
       await prisma.orderSheet.update({ where: { id: row.id }, data: { ...data, freightNote: `RTO charge: ${r.error}` } });
@@ -5296,6 +5348,7 @@ async function fetchFreightForRow(row, cfg, deps = {}) {
 const IS_DELHIVERY = { trackingCompany: { contains: "delhivery" } };
 function dueWhere(now) {
   const retry2 = { OR: [{ freightAt: null }, { freightAt: { lt: new Date(now.getTime() - RETRY_AFTER_MS) } }] };
+  const daily = { freightForward: { not: null }, freightAt: { lt: new Date(now.getTime() - REFRESH_AFTER_MS) }, orderDate: { gte: new Date(now.getTime() - REFRESH_WINDOW_MS) } };
   return {
     isManual: false,
     status: { not: "Cancelled" },
@@ -5303,13 +5356,19 @@ function dueWhere(now) {
     AND: [
       { OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
       retry2,
-      { OR: [{ freightForward: null }, { status: "RTO", freightRto: null }] }
+      { OR: [{ freightForward: null }, { status: "RTO", freightRto: null }, daily] }
     ]
   };
 }
 async function clearForeignFreight(shop) {
   await prisma.orderSheet.updateMany({
-    where: { isManual: false, ...shop ? { shop } : {}, OR: [{ freightForward: { not: null } }, { freightRto: { not: null } }], AND: [{ OR: [{ trackingCompany: null }, { NOT: IS_DELHIVERY }] }] },
+    where: {
+      isManual: false,
+      ...shop ? { shop } : {},
+      OR: [{ freightForward: { not: null } }, { freightRto: { not: null } }],
+      // another courier, no courier name, or no tracking id at all: there is no Delhivery charge for it, leave it blank
+      AND: [{ OR: [{ trackingCompany: null }, { NOT: IS_DELHIVERY }, { AND: [{ trackingNo: null }, { awb: null }] }] }]
+    },
     data: { freightForward: null, freightRto: null, freightWeightG: null, freightAt: null, freightNote: null }
   });
 }
@@ -5355,10 +5414,107 @@ async function resetFreight(shop) {
   });
   return r.count;
 }
+const TRACK_BATCH = 25;
+const TRACK_RECHECK_MS = 2 * 36e5;
+const TRACK_UNKNOWN_RECHECK_MS = 24 * 36e5;
+const trackWorker = g$5.__delhiveryTrack ?? (g$5.__delhiveryTrack = { running: false, pauseUntil: 0 });
+const TRACK_PAUSE_MS = 5 * 6e4;
+function trackDueWhere(now) {
+  const before = (ms) => new Date(now.getTime() - ms);
+  return {
+    isManual: false,
+    courierRto: false,
+    status: { in: ["Fulfilled", "Delivered", "Cancelled"] },
+    AND: [
+      { OR: [{ trackingCompany: { contains: "delhivery" } }, { awb: { not: null } }] },
+      { OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
+      {
+        OR: [
+          { courierCheckedAt: null },
+          { courierStatus: null, courierCheckedAt: { lt: before(TRACK_UNKNOWN_RECHECK_MS) } },
+          { AND: [{ courierStatus: { not: null } }, { courierStatus: { not: "Delivered" } }], courierCheckedAt: { lt: before(TRACK_RECHECK_MS) } }
+        ]
+      }
+    ]
+  };
+}
+async function processTrackingQueue(deps = {}) {
+  const out = { checked: 0, rto: 0, delivered: 0, failed: 0, configured: true };
+  const c = delhiveryConfig(deps.env ?? process.env);
+  if (!c.ok) return { ...out, configured: false };
+  if (trackWorker.running || Date.now() < trackWorker.pauseUntil) return out;
+  trackWorker.running = true;
+  try {
+    const rows = await prisma.orderSheet.findMany({ where: { ...trackDueWhere(/* @__PURE__ */ new Date()), ...deps.shop ? { shop: deps.shop } : {} }, orderBy: { orderDate: "desc" }, take: TRACK_BATCH });
+    if (!rows.length) return out;
+    const awbOf = (r) => String(r.awb ?? r.trackingNo ?? "").trim();
+    const awbs = [...new Set(rows.map(awbOf).filter((a) => /^[A-Za-z0-9-]{6,30}$/.test(a)))];
+    const now = /* @__PURE__ */ new Date();
+    const found = /* @__PURE__ */ new Map();
+    if (awbs.length) {
+      try {
+        const res = await (deps.fetchFn ?? fetch)(trackUrl(c.cfg, awbs), { headers: { Authorization: `Token ${c.cfg.token}`, Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+        if (!res.ok) throw new Error(`Delhivery answered HTTP ${res.status}`);
+        for (const s of parseTracking(await res.json())) found.set(s.awb, s);
+      } catch (e) {
+        out.failed = rows.length;
+        await logEvent({ shop: rows[0].shop, source: "shopify", level: "error", event: "delhivery_track_failed", detail: e.message.slice(0, 200) });
+        trackWorker.pauseUntil = Date.now() + TRACK_PAUSE_MS;
+        return out;
+      }
+    }
+    const shops = /* @__PURE__ */ new Set();
+    const promoted = [];
+    for (const r of rows) {
+      const s = found.get(awbOf(r));
+      out.checked++;
+      if (!s) {
+        await prisma.orderSheet.update({ where: { id: r.id }, data: { courierCheckedAt: now } });
+        continue;
+      }
+      const data = { courierStatus: s.status, courierCheckedAt: now };
+      if (s.rto) {
+        Object.assign(data, { courierRto: true, status: "RTO", remarks: `RTO (${s.status})`, freightAt: null });
+        out.rto++;
+        shops.add(r.shop);
+      } else if (/^delivered$/i.test(s.status)) {
+        data.courierStatus = "Delivered";
+        if (r.status !== "Cancelled" && r.status !== "Delivered") {
+          Object.assign(data, { status: "Delivered", remarks: "Delivered" });
+          out.delivered++;
+          shops.add(r.shop);
+          promoted.push({ shop: r.shop, shopifyOrderId: r.shopifyOrderId });
+        }
+      } else if (r.status === "Delivered") {
+        Object.assign(data, { status: "Fulfilled", remarks: `Fulfilled · ${s.status}` });
+        shops.add(r.shop);
+      } else if (r.status === "Fulfilled") {
+        data.remarks = `Fulfilled · ${s.status}`;
+      }
+      await prisma.orderSheet.update({ where: { id: r.id }, data });
+    }
+    for (const sh of shops) scheduleSheetPush(sh);
+    if (!deps.env) {
+      for (const p of promoted) {
+        try {
+          const data = await gql(p.shop, `query($id: ID!) { order(id: $id) { ${ORDER_SHEET_FIELDS} } }`, { id: `gid://shopify/Order/${p.shopifyOrderId}` });
+          if (data.order) await notifyOrder(p.shop, data.order, { windowMs: 7 * 864e5 });
+        } catch {
+        }
+      }
+    }
+  } finally {
+    trackWorker.running = false;
+  }
+  return out;
+}
 function startDelhiveryWorker() {
   var _a2, _b;
   if (worker.timer) return;
-  worker.timer = setInterval(() => void processFreightQueue().catch(() => void 0), TICK_MS);
+  worker.timer = setInterval(() => {
+    void processFreightQueue().catch(() => void 0);
+    void processTrackingQueue().catch(() => void 0);
+  }, TICK_MS);
   (_b = (_a2 = worker.timer).unref) == null ? void 0 : _b.call(_a2);
 }
 const PAGE$1 = 50;
@@ -8244,7 +8400,7 @@ const COLUMNS = [
 ];
 const MAX = { seoTitle: 255, seoDescription: 320, alt: 512 };
 const ADVISE = { titleMin: 30, titleMax: 60, descMin: 70, descMax: 160, altMax: 125 };
-const safe$1 = (v) => /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+const safe$1 = (v) => /^[=+\-@\t\r]/.test(v) && !/^-\d+(\.\d+)?$/.test(v) ? `'${v}` : v;
 const unsafe = (v) => /^'[=+\-@]/.test(v) ? v.slice(1) : v;
 const cell$1 = (v) => /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 function toCsv(rows) {
@@ -9159,10 +9315,10 @@ async function getWaiting(shop, take = 5) {
     at: (c.lastInboundAt ?? c.lastMessageAt).toISOString()
   }));
 }
-const orderlyStyles = "/assets/orderly-mmuYQcFp.css";
+const orderlyStyles = "/assets/orderly-BrMy1emn.css";
 const dashboardStyles = "/assets/dashboard-j6vCbuOj.css";
-function waitedFor(iso, now = Date.now()) {
-  const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1e3));
+function waitedFor(iso2, now = Date.now()) {
+  const s = Math.max(0, Math.round((now - new Date(iso2).getTime()) / 1e3));
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min`;
   if (s < 86400) return `${Math.round(s / 3600)} h`;
@@ -9940,9 +10096,9 @@ const loader$f = async ({
     whatsapp
   };
 };
-const ago$1 = (iso) => {
-  if (!iso) return "never";
-  const s = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 1e3));
+const ago$1 = (iso2) => {
+  if (!iso2) return "never";
+  const s = Math.max(1, Math.round((Date.now() - new Date(iso2).getTime()) / 1e3));
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
@@ -10001,7 +10157,7 @@ const STATUS_COLOR = {
   Fulfilled: "#5b9a63",
   Delivered: "#3f7fa8",
   Cancelled: "#c4584d",
-  RTO: "#8a5a9a"
+  RTO: "#e5322d"
 };
 const PAY_COLOR = ["#80664f", "#a58e78", "#d8c7b2", "#c2a98c"];
 const GUIDE = [{
@@ -11178,8 +11334,8 @@ const money$1 = (a) => {
 const fixed = (n) => (Math.round(n * 100) / 100).toFixed(2);
 const addressLine = (a) => [a == null ? void 0 : a.address1, a == null ? void 0 : a.address2, a == null ? void 0 : a.city, a == null ? void 0 : a.province, a == null ? void 0 : a.zip, a == null ? void 0 : a.country].map((s) => String(s ?? "").trim()).filter(Boolean).join(", ");
 const fullName = (a) => String((a == null ? void 0 : a.name) || [a == null ? void 0 : a.firstName, a == null ? void 0 : a.lastName].filter(Boolean).join(" ") || "").trim();
-function billingDate(iso) {
-  const d = new Date(iso);
+function billingDate(iso2) {
+  const d = new Date(iso2);
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 }
@@ -11266,6 +11422,12 @@ async function fetchBillingOrders(shop, text2, run = gql) {
     used.add(hit.id);
     found.push(String(hit.name));
     rows.push(...orderToRows(hit));
+  }
+  try {
+    const saved = await prisma.orderSheet.findMany({ where: { shop, orderName: { in: found } }, select: { orderName: true, status: true } });
+    const byName = new Map(saved.map((s) => [s.orderName, s.status]));
+    for (const r of rows) r.status = byName.get(r.orderId) ?? r.status;
+  } catch {
   }
   return { rows, found, missing, invalid, skipped };
 }
@@ -11835,19 +11997,19 @@ const action$6 = async ({
       };
   }
 };
-const time = (iso) => new Date(iso).toLocaleTimeString([], {
+const time = (iso2) => new Date(iso2).toLocaleTimeString([], {
   hour: "2-digit",
   minute: "2-digit"
 });
-const listTime = (iso) => {
-  const d = new Date(iso);
-  return d.toDateString() === (/* @__PURE__ */ new Date()).toDateString() ? time(iso) : d.toLocaleDateString([], {
+const listTime = (iso2) => {
+  const d = new Date(iso2);
+  return d.toDateString() === (/* @__PURE__ */ new Date()).toDateString() ? time(iso2) : d.toLocaleDateString([], {
     day: "numeric",
     month: "short"
   });
 };
-const dayLabel = (iso) => {
-  const d = new Date(iso);
+const dayLabel = (iso2) => {
+  const d = new Date(iso2);
   const today = /* @__PURE__ */ new Date();
   const yest = new Date(Date.now() - 864e5);
   if (d.toDateString() === today.toDateString()) return "Today";
@@ -12522,7 +12684,7 @@ const loader$d = async ({
     }))
   };
 };
-const when$1 = (iso) => new Date(iso).toLocaleString([], {
+const when$1 = (iso2) => new Date(iso2).toLocaleString([], {
   day: "numeric",
   month: "short",
   hour: "2-digit",
@@ -15290,11 +15452,11 @@ const route26 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.definePrope
 }, Symbol.toStringTag, { value: "Module" }));
 const PAGE_SIZE = 50;
 const rtoMode = () => (process.env.DELHIVERY_RTO_MODE ?? "sum").trim().toLowerCase() === "replace" ? "replace" : "sum";
-const charge = (r) => deliveryCharge(r, rtoMode());
+const charge = (r) => deliveryCharge(hasTracking(r) ? r : { ...r, freightForward: null, freightRto: null }, rtoMode());
 async function deliverySummary(where) {
   const rows = await prisma.orderSheet.findMany({
     where: { ...where, isManual: false },
-    select: { status: true, deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, trackingNo: true, awb: true },
+    select: { status: true, deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, trackingNo: true, trackingNos: true, awb: true },
     take: 5e4
   });
   const mode = rtoMode();
@@ -15302,7 +15464,7 @@ async function deliverySummary(where) {
   for (const r of rows) {
     if (r.status === "Cancelled" || !(r.trackingNo || r.awb)) continue;
     out.orders++;
-    const c = deliveryCharge(r, mode);
+    const c = charge(r);
     if (c.value === null) {
       out.missing++;
       continue;
@@ -15321,31 +15483,47 @@ async function deliverySummary(where) {
   const r2 = (n) => Math.round(n * 100) / 100;
   return { ...out, total: r2(out.total), forward: r2(out.forward), rto: r2(out.rto), typed: r2(out.typed), shopify: r2(out.shopify), average: out.withCharge ? r2(out.total / out.withCharge) : 0 };
 }
-async function loadOrderSheet(shop, url) {
+const EXPORT_MAX = 2e4;
+const NO_DELIVERY = { total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, rtoOrders: 0, average: 0 };
+function parseSheetUrl(shop, url) {
   const q = (url.searchParams.get("q") ?? "").trim().slice(0, 60);
   const status = SHEET_STATUSES.includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "";
   const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
   const kind = PERIOD_KINDS.includes(url.searchParams.get("period")) ? url.searchParams.get("period") : "week";
   const from = parseDay(url.searchParams.get("from"));
   const to = parseDay(url.searchParams.get("to"));
+  const tab = url.searchParams.get("tab") === "sheet" ? "sheet" : "overview";
   const base = { shop };
   if (from || to) base.orderDate = { ...from ? { gte: from } : {}, ...to ? { lt: addPeriod(to, "day") } : {} };
   if (q) {
-    base.OR = ["orderName", "customerName", "primaryMobile", "altMobile", "productName", "awb", "trackingNo", "employeeName", "city"].map((f) => ({ [f]: { contains: q } }));
+    base.OR = ["orderName", "customerName", "primaryMobile", "altMobile", "productName", "awb", "trackingNo", "trackingNos", "employeeName", "city"].map((f) => ({ [f]: { contains: q } }));
   }
   const where = status ? { ...base, status } : base;
+  return { q, status, page, kind, from, to, tab, base, where };
+}
+const orderBy = [{ orderDate: "desc" }, { createdAt: "desc" }];
+async function exportOrderSheet(shop, url, scope) {
+  const { where, page } = parseSheetUrl(shop, url);
+  const total = await prisma.orderSheet.count({ where });
+  const rows = await prisma.orderSheet.findMany({ where, orderBy, take: scope === "page" ? PAGE_SIZE : EXPORT_MAX, skip: scope === "page" ? (page - 1) * PAGE_SIZE : 0 });
+  return { total, truncated: scope === "all" && total > EXPORT_MAX, rows: rows.map(toSheetRow) };
+}
+async function loadOrderSheet(shop, url) {
+  const { q, status, page, kind, from, to, tab, base, where } = parseSheetUrl(shop, url);
   const [rows, listed, counts, sync, everything, gs, windowOrders, delivery] = await Promise.all([
-    prisma.orderSheet.findMany({ where, orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }], take: PAGE_SIZE, skip: (page - 1) * PAGE_SIZE }),
+    // the table rows are only needed on the Sheet tab
+    tab === "sheet" ? prisma.orderSheet.findMany({ where, orderBy, take: PAGE_SIZE, skip: (page - 1) * PAGE_SIZE }) : Promise.resolve([]),
     prisma.orderSheet.count({ where }),
     statusCounts(base),
     prisma.orderSyncState.findUnique({ where: { shop } }),
     prisma.orderSheet.count({ where: { shop } }),
     prisma.googleSheetConfig.findUnique({ where: { shop } }),
-    prisma.orderSheet.findMany({ where: { shop, orderDate: { gte: earliestStart(kind) } }, select: { orderDate: true, status: true }, take: 1e5 }),
-    deliverySummary(where)
+    // the counters by period and the Delivery Charges card are only on the Overview tab
+    tab === "overview" ? prisma.orderSheet.findMany({ where: { shop, orderDate: { gte: earliestStart(kind) } }, select: { orderDate: true, status: true }, take: 1e5 }) : Promise.resolve([]),
+    tab === "overview" ? deliverySummary(where) : Promise.resolve(NO_DELIVERY)
   ]);
-  const iso = (d) => d ? d.toISOString() : null;
   return {
+    tab,
     kind,
     from: from ? dayParam(from) : "",
     to: to ? dayParam(to) : "",
@@ -15382,56 +15560,66 @@ async function loadOrderSheet(shop, url) {
       lastError: gs.lastError
     },
     sync: sync && { lastSyncAt: iso(sync.lastSyncAt), lastFullSyncAt: iso(sync.lastFullSyncAt), lastError: sync.lastError, lastCount: sync.lastCount },
-    rows: rows.map((r) => ({
-      id: r.id,
-      isManual: r.isManual,
-      status: r.status,
-      // one table row per item; an order without stored items (hand-added row, or not read yet) is one row
-      items: parseItems(r.items),
-      v: {
-        callDate: iso(r.callDate),
-        employeeName: r.employeeName,
-        orderName: r.orderName,
-        orderDate: iso(r.orderDate),
-        customerName: r.customerName,
-        productName: r.productName,
-        qty: r.qty,
-        amount: r.amount,
-        paymentType: r.paymentType,
-        primaryMobile: r.primaryMobile,
-        altMobile: r.altMobile ?? r.altMobileShopify,
-        fullAddress: r.fullAddress,
-        landmark: r.landmark,
-        city: r.city,
-        state: r.state,
-        pinCode: r.pinCode,
-        addressConfirmed: r.addressConfirmed,
-        codConfirmed: r.codConfirmed,
-        deliveryAvailable: r.deliveryAvailable,
-        customerWants: r.customerWants,
-        callStatus: r.callStatus,
-        finalDecision: r.finalDecision,
-        remarks: r.isManual ? r.status : r.remarks,
-        employeeRemark: r.employeeRemark,
-        dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify),
-        awb: r.awb ?? r.trackingNo,
-        // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
-        deliveryCharges: charge(r).value,
-        deliverySource: charge(r).source,
-        freightForward: r.freightForward,
-        freightRto: r.freightRto,
-        freightNote: r.freightNote,
-        landingPrice: r.landingPrice,
-        // filled in by the app: amount - landing price - delivery charges (RTO: minus the delivery charges only; see lib/profit.ts)
-        profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: charge(r).value })
-      }
-    }))
+    rows: rows.map(toSheetRow)
+  };
+}
+const iso = (d) => d ? d.toISOString() : null;
+function toSheetRow(r) {
+  return {
+    id: r.id,
+    isManual: r.isManual,
+    status: r.status,
+    // one table row per item; an order without stored items (hand-added row, or not read yet) is one row
+    items: parseItems(r.items),
+    v: {
+      callDate: iso(r.callDate),
+      employeeName: r.employeeName,
+      orderName: r.orderName,
+      orderDate: iso(r.orderDate),
+      customerName: r.customerName,
+      productName: r.productName,
+      qty: r.qty,
+      amount: r.amount,
+      paymentType: r.paymentType,
+      primaryMobile: r.primaryMobile,
+      altMobile: r.altMobile ?? r.altMobileShopify,
+      fullAddress: r.fullAddress,
+      landmark: r.landmark,
+      city: r.city,
+      state: r.state,
+      pinCode: r.pinCode,
+      addressConfirmed: r.addressConfirmed,
+      codConfirmed: r.codConfirmed,
+      deliveryAvailable: r.deliveryAvailable,
+      customerWants: r.customerWants,
+      callStatus: r.callStatus,
+      finalDecision: r.finalDecision,
+      remarks: r.isManual ? r.status : r.remarks,
+      employeeRemark: r.employeeRemark,
+      dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify),
+      awb: r.awb ?? r.trackingNos ?? r.trackingNo,
+      // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
+      deliveryCharges: charge(r).value,
+      deliverySource: charge(r).source,
+      freightForward: hasTracking(r) ? r.freightForward : null,
+      freightRto: hasTracking(r) ? r.freightRto : null,
+      freightNote: hasTracking(r) ? r.freightNote : null,
+      landingPrice: r.landingPrice,
+      // filled in by the app: amount - landing price - delivery charges (RTO: minus the delivery charges only; see lib/profit.ts)
+      profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: charge(r).value })
+    }
   };
 }
 const YESNO = ["Yes", "No", "Pending"];
 const CALL_STATUS = ["Connected", "Not Picked", "Busy", "Switched Off", "Wrong Number", "Call Back Later"];
 const FINAL = ["Confirmed", "Cancelled", "On Hold", "Reschedule", "Pending"];
 const COLS = [{
+  key: "orderName",
+  label: "Order ID",
+  kind: "text",
+  src: "shopify",
+  w: 90
+}, {
   key: "callDate",
   label: "Call Date",
   kind: "date",
@@ -15443,12 +15631,6 @@ const COLS = [{
   kind: "text",
   src: "manual",
   w: 130
-}, {
-  key: "orderName",
-  label: "Order ID",
-  kind: "text",
-  src: "shopify",
-  w: 90
 }, {
   key: "orderDate",
   label: "Order Date",
@@ -15806,6 +15988,16 @@ const action$3 = async ({
       message: `${n.toLocaleString()} orders will get their Delhivery charge again (10 every 10 seconds). Charges you typed are kept.`
     };
   }
+  if (intent === "export") {
+    const at = new URL(request.url);
+    const qs = String(form.get("qs") ?? "");
+    if (qs.startsWith("?")) at.search = qs;
+    const data = await exportOrderSheet(shop, at, form.get("scope") === "page" ? "page" : "all");
+    return {
+      ok: true,
+      export: data
+    };
+  }
   if (intent === "add") {
     await prisma.orderSheet.create({
       data: {
@@ -15880,7 +16072,7 @@ const action$3 = async ({
     let value = raw || null;
     if (value && DATE_FIELDS.has(field)) {
       const d = /* @__PURE__ */ new Date(`${raw}T12:00:00Z`);
-      if (Number.isNaN(d.getTime())) return {
+      if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw) return {
         ok: false,
         message: "Invalid date."
       };
@@ -15912,8 +16104,8 @@ const action$3 = async ({
     message: "Unknown action."
   };
 };
-const day = (iso) => iso ? iso.slice(0, 10) : "";
-const when = (iso) => iso ? new Date(iso).toLocaleString([], {
+const day = (iso2) => istDay(iso2);
+const when = (iso2) => iso2 ? new Date(iso2).toLocaleString([], {
   day: "numeric",
   month: "short",
   hour: "2-digit",
@@ -15986,12 +16178,101 @@ function Cell({
   }, key2);
 }
 const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
-  var _a2, _b, _c;
+  var _a2, _b, _c, _d;
   const d = useLoaderData();
   const result = useActionData();
   const nav = useNavigation();
   const busy2 = nav.state !== "idle";
   useAutoRefresh(d.tasks.some((t) => t.running) ? 1500 : 2e4);
+  const [frozen, setFrozen] = useState(["orderName"]);
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("os-frozen") ?? "null");
+      if (Array.isArray(v)) setFrozen(v.filter((k) => COLS.some((c) => c.key === k)));
+    } catch {
+    }
+  }, []);
+  const toggleFreeze = (k) => setFrozen((cur) => {
+    const n = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+    try {
+      localStorage.setItem("os-frozen", JSON.stringify(n));
+    } catch {
+    }
+    return n;
+  });
+  const {
+    cols,
+    left
+  } = useMemo(() => {
+    const ordered = [...COLS.filter((c) => frozen.includes(c.key)), ...COLS.filter((c) => !frozen.includes(c.key))];
+    const offsets = {};
+    let acc = 0;
+    for (const c of ordered) if (frozen.includes(c.key)) {
+      offsets[c.key] = acc;
+      acc += c.w ?? 100;
+    }
+    return {
+      cols: ordered,
+      left: offsets
+    };
+  }, [frozen]);
+  const frozenStyle = (c, z, top) => c.key in left ? {
+    position: "sticky",
+    left: left[c.key],
+    top,
+    zIndex: z,
+    width: c.w,
+    minWidth: c.w,
+    maxWidth: c.w
+  } : void 0;
+  const exp = useFetcher();
+  const [expCols, setExpCols] = useState(() => COLS.map((c) => c.key));
+  const [expScope, setExpScope] = useState("all");
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("os-export-cols") ?? "null");
+      if (Array.isArray(v)) setExpCols(v.filter((k) => COLS.some((c) => c.key === k)));
+    } catch {
+    }
+  }, []);
+  const pickCols = (next) => {
+    setExpCols(next);
+    try {
+      localStorage.setItem("os-export-cols", JSON.stringify(next));
+    } catch {
+    }
+  };
+  const lastExport = useRef(null);
+  useEffect(() => {
+    const data = exp.data;
+    const result2 = data && "export" in data ? data.export : null;
+    if (!result2 || lastExport.current === data) return;
+    lastExport.current = data;
+    const chosen = COLS.filter((c) => expCols.includes(c.key));
+    const cell2 = (c, v) => v == null ? "" : DATE_FIELDS.has(c.key) ? day(String(v)) : String(v);
+    const lines = [chosen.map((c) => c.label)];
+    for (const r of result2.rows) {
+      for (const it of r.items.length ? r.items : [null]) {
+        const v = it ? {
+          ...r.v,
+          productName: it.name,
+          qty: it.quantity,
+          unitPrice: it.unitPrice
+        } : r.v;
+        lines.push(chosen.map((c) => cell2(c, v[c.key])));
+      }
+    }
+    const url = URL.createObjectURL(new Blob([toCsv(lines)], {
+      type: "text/csv;charset=utf-8"
+    }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `order-sheet-${istDay(/* @__PURE__ */ new Date())}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5e3);
+  }, [exp.data, expCols]);
   const link = (patch) => {
     const p = new URLSearchParams({
       q: d.q,
@@ -16000,11 +16281,17 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
       period: d.kind,
       from: d.from,
       to: d.to,
+      tab: d.tab,
       ...patch
     });
-    for (const [k, v] of [...p]) if (!v || k === "page" && v === "1" || k === "period" && v === "week") p.delete(k);
+    for (const [k, v] of [...p]) if (!v || k === "page" && v === "1" || k === "period" && v === "week" || k === "tab" && v === "overview") p.delete(k);
     return `?${p.toString()}`;
   };
+  const now = Date.now();
+  const today = istDay(new Date(now));
+  const yesterday = istDay(new Date(now - 864e5));
+  const weekAgo = istDay(new Date(now - 6 * 864e5));
+  const monthStart = `${today.slice(0, 8)}01`;
   const cards = [["Total Orders", d.counts.total, ""], ["Delivered", d.counts.Delivered, "Delivered"], ["Fulfilled", d.counts.Fulfilled, "Fulfilled"], ["Unfulfilled", d.counts.Unfulfilled, "Unfulfilled"], ["Cancelled", d.counts.Cancelled, "Cancelled"], ["RTO (Returns)", d.counts.RTO, "RTO"]];
   return /* @__PURE__ */ jsxs(Page, {
     title: "Order Update",
@@ -16071,575 +16358,796 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
     }), d.everything === 0 && !((_b = d.sync) == null ? void 0 : _b.lastSyncAt) && /* @__PURE__ */ jsx(Banner, {
       tone: "info",
       children: "First sync is running. Your Shopify orders will appear here in a moment."
-    }), /* @__PURE__ */ jsx(Card, {
-      title: "Google Sheet",
-      action: d.gsheet ? /* @__PURE__ */ jsx(Badge, {
-        tone: d.gsheet.lastError ? "critical" : "success",
-        children: d.gsheet.lastError ? "Needs attention" : "Connected"
-      }) : /* @__PURE__ */ jsx(Badge, {
-        tone: "warning",
-        children: "Not connected"
-      }),
-      children: d.gsheet ? /* @__PURE__ */ jsxs(Fragment, {
-        children: [/* @__PURE__ */ jsxs("p", {
-          className: "o-p",
-          children: [/* @__PURE__ */ jsx(Sheet, {
-            size: 14,
-            style: {
-              verticalAlign: -2
-            }
-          }), " ", d.gsheet.id.length > 20 ? /* @__PURE__ */ jsxs("a", {
-            href: `https://docs.google.com/spreadsheets/d/${d.gsheet.id}/edit`,
-            target: "_blank",
-            rel: "noreferrer noopener",
-            children: [d.gsheet.title || "Open Google Sheet", " ", /* @__PURE__ */ jsx(ExternalLink, {
-              size: 12,
+    }), /* @__PURE__ */ jsxs("div", {
+      className: "os-tabs",
+      role: "tablist",
+      "aria-label": "Order Update sections",
+      children: [/* @__PURE__ */ jsxs(Link, {
+        role: "tab",
+        "aria-selected": d.tab === "overview",
+        to: link({
+          tab: "overview",
+          page: "1"
+        }),
+        className: d.tab === "overview" ? "on" : "",
+        preventScrollReset: true,
+        children: [/* @__PURE__ */ jsx(LayoutDashboard, {
+          size: 15
+        }), " Overview"]
+      }), /* @__PURE__ */ jsxs(Link, {
+        role: "tab",
+        "aria-selected": d.tab === "sheet",
+        to: link({
+          tab: "sheet"
+        }),
+        className: d.tab === "sheet" ? "on" : "",
+        preventScrollReset: true,
+        children: [/* @__PURE__ */ jsx(Table2, {
+          size: 15
+        }), " Sheet ", /* @__PURE__ */ jsx("span", {
+          className: "os-tab-n",
+          children: d.listed.toLocaleString()
+        })]
+      })]
+    }), d.tab === "overview" && /* @__PURE__ */ jsxs(Fragment, {
+      children: [/* @__PURE__ */ jsx(Card, {
+        title: "Google Sheet",
+        action: d.gsheet ? /* @__PURE__ */ jsx(Badge, {
+          tone: d.gsheet.lastError ? "critical" : "success",
+          children: d.gsheet.lastError ? "Needs attention" : "Connected"
+        }) : /* @__PURE__ */ jsx(Badge, {
+          tone: "warning",
+          children: "Not connected"
+        }),
+        children: d.gsheet ? /* @__PURE__ */ jsxs(Fragment, {
+          children: [/* @__PURE__ */ jsxs("p", {
+            className: "o-p",
+            children: [/* @__PURE__ */ jsx(Sheet, {
+              size: 14,
               style: {
-                verticalAlign: -1
+                verticalAlign: -2
+              }
+            }), " ", d.gsheet.id.length > 20 ? /* @__PURE__ */ jsxs("a", {
+              href: `https://docs.google.com/spreadsheets/d/${d.gsheet.id}/edit`,
+              target: "_blank",
+              rel: "noreferrer noopener",
+              children: [d.gsheet.title || "Open Google Sheet", " ", /* @__PURE__ */ jsx(ExternalLink, {
+                size: 12,
+                style: {
+                  verticalAlign: -1
+                }
+              })]
+            }) : /* @__PURE__ */ jsx("b", {
+              children: d.gsheet.title || "Google Sheet"
+            }), " · ", d.gsheet.lastPushAt ? /* @__PURE__ */ jsxs(Fragment, {
+              children: ["last update ", when(d.gsheet.lastPushAt), ", ", d.gsheet.rows.toLocaleString(), " orders"]
+            }) : "first load in progress…"]
+          }), /* @__PURE__ */ jsx("p", {
+            className: "o-muted",
+            style: {
+              margin: "0 0 10px"
+            },
+            children: "Every new order, Shopify change and edit made here is sent to the sheet automatically (within about 15 seconds). Please edit in this app: the sheet is overwritten with the app's data on each update."
+          }), d.gsheet.lastError && /* @__PURE__ */ jsx(Banner, {
+            tone: "critical",
+            children: d.gsheet.lastError
+          }), d.gsheet.mode === "script" && /* @__PURE__ */ jsxs("details", {
+            style: {
+              margin: "0 0 10px"
+            },
+            children: [/* @__PURE__ */ jsx("summary", {
+              children: "Update the Apps Script (needed once for the new Fulfilled counter in the sheet)"
+            }), /* @__PURE__ */ jsxs("p", {
+              className: "o-muted",
+              style: {
+                margin: "8px 0"
+              },
+              children: ["Open your sheet, ", /* @__PURE__ */ jsx("b", {
+                children: "Extensions → Apps Script"
+              }), ", delete everything, paste this script, press ", /* @__PURE__ */ jsx("b", {
+                children: "Ctrl+S"
+              }), ", then ", /* @__PURE__ */ jsx("b", {
+                children: "Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy"
+              }), ". The link stays the same. Until then the sheet keeps working with the old counters."]
+            }), /* @__PURE__ */ jsx("textarea", {
+              readOnly: true,
+              rows: 5,
+              value: d.script,
+              spellCheck: false,
+              onFocus: (e) => e.target.select(),
+              style: {
+                width: "100%",
+                fontFamily: "ui-monospace, Consolas, monospace",
+                fontSize: 12
               }
             })]
-          }) : /* @__PURE__ */ jsx("b", {
-            children: d.gsheet.title || "Google Sheet"
-          }), " · ", d.gsheet.lastPushAt ? /* @__PURE__ */ jsxs(Fragment, {
-            children: ["last update ", when(d.gsheet.lastPushAt), ", ", d.gsheet.rows.toLocaleString(), " orders"]
-          }) : "first load in progress…"]
-        }), /* @__PURE__ */ jsx("p", {
-          className: "o-muted",
-          style: {
-            margin: "0 0 10px"
-          },
-          children: "Every new order, Shopify change and edit made here is sent to the sheet automatically (within about 15 seconds). Please edit in this app: the sheet is overwritten with the app's data on each update."
-        }), d.gsheet.lastError && /* @__PURE__ */ jsx(Banner, {
-          tone: "critical",
-          children: d.gsheet.lastError
-        }), /* @__PURE__ */ jsxs("div", {
-          className: "o-row",
-          children: [/* @__PURE__ */ jsx(Form, {
-            method: "post",
-            children: /* @__PURE__ */ jsx("button", {
-              name: "intent",
-              value: "gs-push",
-              disabled: busy2,
-              children: "Send to Google Sheet now"
-            })
-          }), /* @__PURE__ */ jsx(Form, {
-            method: "post",
-            onSubmit: (e) => {
-              if (!window.confirm("Disconnect the Google Sheet? Nothing is deleted from the sheet.")) e.preventDefault();
-            },
-            children: /* @__PURE__ */ jsx("button", {
-              name: "intent",
-              value: "gs-disconnect",
-              className: "danger",
-              disabled: busy2,
-              children: "Disconnect"
-            })
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "o-row",
+            children: [/* @__PURE__ */ jsx(Form, {
+              method: "post",
+              children: /* @__PURE__ */ jsx("button", {
+                name: "intent",
+                value: "gs-push",
+                disabled: busy2,
+                children: "Send to Google Sheet now"
+              })
+            }), /* @__PURE__ */ jsx(Form, {
+              method: "post",
+              onSubmit: (e) => {
+                if (!window.confirm("Disconnect the Google Sheet? Nothing is deleted from the sheet.")) e.preventDefault();
+              },
+              children: /* @__PURE__ */ jsx("button", {
+                name: "intent",
+                value: "gs-disconnect",
+                className: "danger",
+                disabled: busy2,
+                children: "Disconnect"
+              })
+            })]
           })]
-        })]
-      }) : /* @__PURE__ */ jsxs(Fragment, {
-        children: [/* @__PURE__ */ jsxs("p", {
-          className: "o-p",
-          children: [/* @__PURE__ */ jsx("b", {
-            children: "Easy way (recommended):"
-          }), " no Google Cloud, no key file. You paste a small script into your own sheet."]
-        }), /* @__PURE__ */ jsxs("ol", {
-          className: "o-p",
-          style: {
-            paddingLeft: 18,
-            margin: "0 0 12px"
-          },
-          children: [/* @__PURE__ */ jsxs("li", {
-            children: ["Open your Google Sheet. Click ", /* @__PURE__ */ jsx("b", {
-              children: "Extensions → Apps Script"
-            }), "."]
-          }), /* @__PURE__ */ jsxs("li", {
-            children: ["Delete everything in the editor, paste the script below, then press ", /* @__PURE__ */ jsx("b", {
-              children: "Ctrl+S"
-            }), "."]
-          }), /* @__PURE__ */ jsxs("li", {
-            children: ["Click ", /* @__PURE__ */ jsx("b", {
-              children: "Deploy → New deployment"
-            }), ". Gear icon → ", /* @__PURE__ */ jsx("b", {
-              children: "Web app"
-            }), ". Set ", /* @__PURE__ */ jsx("b", {
-              children: "Execute as: Me"
-            }), " and ", /* @__PURE__ */ jsx("b", {
-              children: "Who has access: Anyone"
-            }), ". Click ", /* @__PURE__ */ jsx("b", {
-              children: "Deploy"
-            }), ", then ", /* @__PURE__ */ jsx("b", {
-              children: "Authorize access"
-            }), " and allow it."]
-          }), /* @__PURE__ */ jsxs("li", {
-            children: ["Copy the ", /* @__PURE__ */ jsx("b", {
-              children: "Web app URL"
-            }), " and paste it in the box below."]
-          })]
-        }), /* @__PURE__ */ jsxs("label", {
-          className: "o-field",
-          children: [/* @__PURE__ */ jsx("span", {
-            children: "Script to paste into Apps Script"
-          }), /* @__PURE__ */ jsx("textarea", {
-            readOnly: true,
-            rows: 5,
-            value: d.script,
-            spellCheck: false,
-            onFocus: (e) => e.target.select(),
+        }) : /* @__PURE__ */ jsxs(Fragment, {
+          children: [/* @__PURE__ */ jsxs("p", {
+            className: "o-p",
+            children: [/* @__PURE__ */ jsx("b", {
+              children: "Easy way (recommended):"
+            }), " no Google Cloud, no key file. You paste a small script into your own sheet."]
+          }), /* @__PURE__ */ jsxs("ol", {
+            className: "o-p",
             style: {
-              fontFamily: "ui-monospace, Consolas, monospace",
-              fontSize: 12
-            }
-          })]
-        }), /* @__PURE__ */ jsxs(Form, {
-          method: "post",
-          children: [/* @__PURE__ */ jsxs("label", {
+              paddingLeft: 18,
+              margin: "0 0 12px"
+            },
+            children: [/* @__PURE__ */ jsxs("li", {
+              children: ["Open your Google Sheet. Click ", /* @__PURE__ */ jsx("b", {
+                children: "Extensions → Apps Script"
+              }), "."]
+            }), /* @__PURE__ */ jsxs("li", {
+              children: ["Delete everything in the editor, paste the script below, then press ", /* @__PURE__ */ jsx("b", {
+                children: "Ctrl+S"
+              }), "."]
+            }), /* @__PURE__ */ jsxs("li", {
+              children: ["Click ", /* @__PURE__ */ jsx("b", {
+                children: "Deploy → New deployment"
+              }), ". Gear icon → ", /* @__PURE__ */ jsx("b", {
+                children: "Web app"
+              }), ". Set ", /* @__PURE__ */ jsx("b", {
+                children: "Execute as: Me"
+              }), " and ", /* @__PURE__ */ jsx("b", {
+                children: "Who has access: Anyone"
+              }), ". Click ", /* @__PURE__ */ jsx("b", {
+                children: "Deploy"
+              }), ", then ", /* @__PURE__ */ jsx("b", {
+                children: "Authorize access"
+              }), " and allow it."]
+            }), /* @__PURE__ */ jsxs("li", {
+              children: ["Copy the ", /* @__PURE__ */ jsx("b", {
+                children: "Web app URL"
+              }), " and paste it in the box below."]
+            })]
+          }), /* @__PURE__ */ jsxs("label", {
             className: "o-field",
             children: [/* @__PURE__ */ jsx("span", {
-              children: "Web app URL"
-            }), /* @__PURE__ */ jsx("input", {
-              name: "scriptUrl",
-              placeholder: "https://script.google.com/macros/s/…/exec",
+              children: "Script to paste into Apps Script"
+            }), /* @__PURE__ */ jsx("textarea", {
+              readOnly: true,
+              rows: 5,
+              value: d.script,
+              spellCheck: false,
+              onFocus: (e) => e.target.select(),
               style: {
-                width: "100%"
-              },
-              autoComplete: "off",
-              required: true
+                fontFamily: "ui-monospace, Consolas, monospace",
+                fontSize: 12
+              }
             })]
-          }), /* @__PURE__ */ jsx("button", {
-            name: "intent",
-            value: "gs-connect-script",
-            disabled: busy2,
-            children: "Connect Google Sheet"
-          })]
-        }), /* @__PURE__ */ jsxs("details", {
-          style: {
-            marginTop: 16
-          },
-          children: [/* @__PURE__ */ jsx("summary", {
-            children: "Other way: service account key (Google Cloud)"
           }), /* @__PURE__ */ jsxs(Form, {
             method: "post",
-            style: {
-              marginTop: 10
-            },
-            children: [/* @__PURE__ */ jsxs("ol", {
-              className: "o-p",
-              style: {
-                paddingLeft: 18,
-                margin: "0 0 12px"
-              },
-              children: [/* @__PURE__ */ jsxs("li", {
-                children: ["In Google Cloud, enable the ", /* @__PURE__ */ jsx("b", {
-                  children: "Google Sheets API"
-                }), ", create a ", /* @__PURE__ */ jsx("b", {
-                  children: "Service Account"
-                }), " and download its ", /* @__PURE__ */ jsx("b", {
-                  children: "JSON key"
-                }), "."]
-              }), /* @__PURE__ */ jsxs("li", {
-                children: ["Share your Google Sheet with the service account's email (the ", /* @__PURE__ */ jsx("code", {
-                  children: "client_email"
-                }), " in the JSON) as ", /* @__PURE__ */ jsx("b", {
-                  children: "Editor"
-                }), "."]
-              }), /* @__PURE__ */ jsx("li", {
-                children: "Paste the sheet link and the JSON key below."
-              })]
-            }), /* @__PURE__ */ jsxs("label", {
+            children: [/* @__PURE__ */ jsxs("label", {
               className: "o-field",
               children: [/* @__PURE__ */ jsx("span", {
-                children: "Google Sheet link"
+                children: "Web app URL"
               }), /* @__PURE__ */ jsx("input", {
-                name: "url",
-                placeholder: "https://docs.google.com/spreadsheets/d/…",
+                name: "scriptUrl",
+                placeholder: "https://script.google.com/macros/s/…/exec",
                 style: {
                   width: "100%"
                 },
                 autoComplete: "off",
                 required: true
               })]
-            }), /* @__PURE__ */ jsxs("label", {
-              className: "o-field",
-              children: [/* @__PURE__ */ jsx("span", {
-                children: "Service account JSON key (stored encrypted, never shown again)"
-              }), /* @__PURE__ */ jsx("textarea", {
-                name: "key",
-                rows: 4,
-                placeholder: '{ "type": "service_account", "client_email": "…", "private_key": "…" }',
-                autoComplete: "off",
-                spellCheck: false,
-                required: true
-              })]
             }), /* @__PURE__ */ jsx("button", {
               name: "intent",
-              value: "gs-connect",
+              value: "gs-connect-script",
               disabled: busy2,
-              children: "Connect with key"
+              children: "Connect Google Sheet"
+            })]
+          }), /* @__PURE__ */ jsxs("details", {
+            style: {
+              marginTop: 16
+            },
+            children: [/* @__PURE__ */ jsx("summary", {
+              children: "Other way: service account key (Google Cloud)"
+            }), /* @__PURE__ */ jsxs(Form, {
+              method: "post",
+              style: {
+                marginTop: 10
+              },
+              children: [/* @__PURE__ */ jsxs("ol", {
+                className: "o-p",
+                style: {
+                  paddingLeft: 18,
+                  margin: "0 0 12px"
+                },
+                children: [/* @__PURE__ */ jsxs("li", {
+                  children: ["In Google Cloud, enable the ", /* @__PURE__ */ jsx("b", {
+                    children: "Google Sheets API"
+                  }), ", create a ", /* @__PURE__ */ jsx("b", {
+                    children: "Service Account"
+                  }), " and download its ", /* @__PURE__ */ jsx("b", {
+                    children: "JSON key"
+                  }), "."]
+                }), /* @__PURE__ */ jsxs("li", {
+                  children: ["Share your Google Sheet with the service account's email (the ", /* @__PURE__ */ jsx("code", {
+                    children: "client_email"
+                  }), " in the JSON) as ", /* @__PURE__ */ jsx("b", {
+                    children: "Editor"
+                  }), "."]
+                }), /* @__PURE__ */ jsx("li", {
+                  children: "Paste the sheet link and the JSON key below."
+                })]
+              }), /* @__PURE__ */ jsxs("label", {
+                className: "o-field",
+                children: [/* @__PURE__ */ jsx("span", {
+                  children: "Google Sheet link"
+                }), /* @__PURE__ */ jsx("input", {
+                  name: "url",
+                  placeholder: "https://docs.google.com/spreadsheets/d/…",
+                  style: {
+                    width: "100%"
+                  },
+                  autoComplete: "off",
+                  required: true
+                })]
+              }), /* @__PURE__ */ jsxs("label", {
+                className: "o-field",
+                children: [/* @__PURE__ */ jsx("span", {
+                  children: "Service account JSON key (stored encrypted, never shown again)"
+                }), /* @__PURE__ */ jsx("textarea", {
+                  name: "key",
+                  rows: 4,
+                  placeholder: '{ "type": "service_account", "client_email": "…", "private_key": "…" }',
+                  autoComplete: "off",
+                  spellCheck: false,
+                  required: true
+                })]
+              }), /* @__PURE__ */ jsx("button", {
+                name: "intent",
+                value: "gs-connect",
+                disabled: busy2,
+                children: "Connect with key"
+              })]
             })]
           })]
-        })]
-      })
-    }), /* @__PURE__ */ jsx("div", {
-      className: "d-kpis os-kpis",
-      children: cards.map(([label2, n, st]) => /* @__PURE__ */ jsxs(Link, {
-        to: link({
-          status: st === d.status ? "" : st,
-          page: "1"
-        }),
-        className: `d-kpi os-kpi ${st ? `st-${st}` : ""}${st && st === d.status ? " on" : ""}`,
-        preventScrollReset: true,
-        children: [/* @__PURE__ */ jsx("div", {
-          className: "d-kpi-label",
-          children: label2
-        }), /* @__PURE__ */ jsx("div", {
-          className: "d-kpi-value",
-          children: n.toLocaleString()
-        })]
-      }, label2))
-    }), /* @__PURE__ */ jsxs("p", {
-      className: "o-muted os-note",
-      children: [d.from || d.to ? /* @__PURE__ */ jsxs(Fragment, {
-        children: ["Counts are for orders placed ", d.from ? `from ${d.from} ` : "", d.to ? `to ${d.to}` : "", d.q ? ` matching “${d.q}”` : "", "."]
-      }) : d.q ? /* @__PURE__ */ jsxs(Fragment, {
-        children: ["Counts are for orders matching “", d.q, "”."]
-      }) : /* @__PURE__ */ jsxs(Fragment, {
-        children: ["Counts cover all ", d.counts.total.toLocaleString(), " synced orders."]
-      }), " ", "Each order is in one status only (Fulfilled = sent, not yet delivered).", ((_c = d.sync) == null ? void 0 : _c.lastSyncAt) && /* @__PURE__ */ jsxs(Fragment, {
-        children: [" Last sync ", when(d.sync.lastSyncAt), "."]
-      })]
-    }), /* @__PURE__ */ jsxs(Card, {
-      title: "Delivery Charges",
-      action: d.delhivery.configured ? /* @__PURE__ */ jsx(Badge, {
-        tone: "success",
-        children: "Delhivery connected"
-      }) : /* @__PURE__ */ jsx(Badge, {
-        tone: "warning",
-        children: "Delhivery not set up"
-      }),
-      children: [/* @__PURE__ */ jsxs("div", {
-        className: "d-kpis os-dc",
-        children: [/* @__PURE__ */ jsxs("div", {
-          className: "d-kpi",
-          children: [/* @__PURE__ */ jsx("div", {
-            className: "d-kpi-label",
-            children: "Total delivery charges"
-          }), /* @__PURE__ */ jsxs("div", {
-            className: "d-kpi-value",
-            children: ["₹", d.delivery.total.toLocaleString("en-IN")]
-          })]
-        }), /* @__PURE__ */ jsxs("div", {
-          className: "d-kpi",
-          children: [/* @__PURE__ */ jsx("div", {
-            className: "d-kpi-label",
-            children: "Forward (to the customer)"
-          }), /* @__PURE__ */ jsxs("div", {
-            className: "d-kpi-value",
-            children: ["₹", d.delivery.forward.toLocaleString("en-IN")]
-          })]
-        }), /* @__PURE__ */ jsxs("div", {
-          className: "d-kpi",
-          children: [/* @__PURE__ */ jsxs("div", {
-            className: "d-kpi-label",
-            children: ["RTO (return trip)", d.delivery.rtoOrders ? ` · ${d.delivery.rtoOrders} orders` : ""]
-          }), /* @__PURE__ */ jsxs("div", {
-            className: "d-kpi-value",
-            style: d.delivery.rto ? {
-              color: "#9a2417"
-            } : void 0,
-            children: ["₹", d.delivery.rto.toLocaleString("en-IN")]
-          })]
-        }), /* @__PURE__ */ jsxs("div", {
-          className: "d-kpi",
-          children: [/* @__PURE__ */ jsx("div", {
-            className: "d-kpi-label",
-            children: "Average per order"
-          }), /* @__PURE__ */ jsxs("div", {
-            className: "d-kpi-value",
-            children: ["₹", d.delivery.average.toLocaleString("en-IN")]
-          })]
-        })]
-      }), /* @__PURE__ */ jsxs("p", {
-        className: "o-muted os-note",
-        style: {
-          margin: "8px 0 10px"
-        },
-        children: ["For the ", d.delivery.orders.toLocaleString(), " dispatched order", d.delivery.orders === 1 ? "" : "s", " shown by the filters above (", d.delivery.withCharge.toLocaleString(), " with a charge", d.delivery.missing ? /* @__PURE__ */ jsxs(Fragment, {
-          children: [", ", /* @__PURE__ */ jsxs("b", {
-            children: [d.delivery.missing.toLocaleString(), " without one yet"]
-          })]
-        }) : "", "). Cancelled orders and orders not yet dispatched are not counted.", d.delivery.typed ? ` ₹${d.delivery.typed.toLocaleString("en-IN")} of the total was typed by you.` : "", d.delivery.shopify ? ` ₹${d.delivery.shopify.toLocaleString("en-IN")} is the shipping the customer paid in Shopify (no Delhivery charge yet), not a Delhivery cost.` : "", " A returned (RTO) order costs its forward trip plus the return trip."]
-      }), !d.delhivery.configured ? /* @__PURE__ */ jsxs(Banner, {
-        tone: "warning",
-        children: ["Delhivery is not set up on the server. Add these in the server settings (Hostinger → Environment variables), then restart the app: ", /* @__PURE__ */ jsx("b", {
-          children: d.delhivery.missing.join(", ")
-        }), ". Optional: DELHIVERY_DEFAULT_WEIGHT_G (grams per piece when Shopify has no weight, default 500), DELHIVERY_MODE (S surface or E express, default S)."]
-      }) : /* @__PURE__ */ jsxs("div", {
-        className: "o-row",
-        style: {
-          gap: 10,
-          flexWrap: "wrap"
-        },
-        children: [/* @__PURE__ */ jsx(Form, {
-          method: "post",
-          children: /* @__PURE__ */ jsxs("button", {
-            name: "intent",
-            value: "freight-fetch",
-            disabled: busy2,
-            children: ["Fetch Delhivery charges", d.delhivery.pending ? ` (${d.delhivery.pending} waiting)` : ""]
-          })
-        }), /* @__PURE__ */ jsx(Form, {
-          method: "post",
-          onSubmit: (e) => {
-            if (!window.confirm("Fetch the Delhivery charge again for ALL dispatched orders? Charges you typed are kept.")) e.preventDefault();
-          },
-          children: /* @__PURE__ */ jsx("button", {
-            className: "ghost",
-            name: "intent",
-            value: "freight-reset",
-            disabled: busy2,
-            children: "Recalculate all"
-          })
-        }), /* @__PURE__ */ jsx("span", {
-          className: "o-muted",
-          children: "New dispatched orders get their charge by themselves. Hover the Freight cell of an order to see why one failed."
-        })]
-      })]
-    }), /* @__PURE__ */ jsxs(Card, {
-      title: `Counters by ${d.kind}`,
-      action: /* @__PURE__ */ jsx("div", {
-        className: "d-range",
-        role: "group",
-        "aria-label": "Group counters by",
-        children: [["day", "Daily"], ["week", "Weekly"], ["month", "Monthly"], ["year", "Yearly"]].map(([k, label2]) => /* @__PURE__ */ jsx(Link, {
+        })
+      }), /* @__PURE__ */ jsx("div", {
+        className: "d-kpis os-kpis",
+        children: cards.map(([label2, n, st]) => /* @__PURE__ */ jsxs(Link, {
           to: link({
-            period: k,
+            status: st === d.status ? "" : st,
             page: "1"
           }),
-          className: d.kind === k ? "on" : "",
+          className: `d-kpi os-kpi ${st ? `st-${st}` : ""}${st && st === d.status ? " on" : ""}`,
           preventScrollReset: true,
-          children: label2
-        }, k))
-      }),
-      children: [/* @__PURE__ */ jsxs("p", {
-        className: "o-muted os-note",
-        style: {
-          margin: "0 0 10px"
-        },
-        children: ["Orders are grouped by the date they were placed. The status is each order's status right now, and every order is in exactly one of Delivered, Fulfilled (sent, not yet delivered), Unfulfilled, Cancelled or RTO, so each row adds up to its total.", d.kind === "week" ? " Weeks run Monday to Sunday." : "", " Click a row to list just those orders."]
-      }), /* @__PURE__ */ jsx("div", {
-        className: "os-scroll",
-        children: /* @__PURE__ */ jsxs("table", {
-          className: "os-periods",
-          children: [/* @__PURE__ */ jsx("thead", {
-            children: /* @__PURE__ */ jsxs("tr", {
-              children: [/* @__PURE__ */ jsx("th", {
-                children: d.kind === "day" ? "Day" : d.kind === "week" ? "Week" : d.kind === "month" ? "Month" : "Year"
-              }), /* @__PURE__ */ jsx("th", {
-                children: "Total Orders"
-              }), /* @__PURE__ */ jsx("th", {
-                children: "Delivered"
-              }), /* @__PURE__ */ jsx("th", {
-                children: "Fulfilled"
-              }), /* @__PURE__ */ jsx("th", {
-                children: "Unfulfilled"
-              }), /* @__PURE__ */ jsx("th", {
-                children: "Cancelled"
-              }), /* @__PURE__ */ jsx("th", {
-                children: "RTO"
-              })]
-            })
-          }), /* @__PURE__ */ jsx("tbody", {
-            children: d.periods.map((r) => {
-              const on = d.from === r.from && d.to === r.to;
-              return /* @__PURE__ */ jsxs("tr", {
-                className: `${r.current ? "cur" : ""}${on ? " on" : ""}`,
-                children: [/* @__PURE__ */ jsxs("td", {
-                  children: [/* @__PURE__ */ jsx(Link, {
-                    to: link({
-                      from: on ? "" : r.from,
-                      to: on ? "" : r.to,
-                      status: "",
-                      page: "1"
-                    }),
-                    preventScrollReset: true,
-                    children: r.label
-                  }), r.current && /* @__PURE__ */ jsx("span", {
-                    className: "os-now",
-                    children: "now"
-                  })]
-                }), /* @__PURE__ */ jsx("td", {
-                  children: /* @__PURE__ */ jsx("b", {
-                    children: r.total
-                  })
-                }), /* @__PURE__ */ jsx("td", {
-                  className: "c-Delivered",
-                  children: r.Delivered
-                }), /* @__PURE__ */ jsx("td", {
-                  className: "c-Fulfilled",
-                  children: r.Fulfilled
-                }), /* @__PURE__ */ jsx("td", {
-                  className: "c-Unfulfilled",
-                  children: r.Unfulfilled
-                }), /* @__PURE__ */ jsx("td", {
-                  className: "c-Cancelled",
-                  children: r.Cancelled
-                }), /* @__PURE__ */ jsx("td", {
-                  className: "c-RTO",
-                  children: r.RTO
-                })]
-              }, r.key);
-            })
+          children: [/* @__PURE__ */ jsx("div", {
+            className: "d-kpi-label",
+            children: label2
+          }), /* @__PURE__ */ jsx("div", {
+            className: "d-kpi-value",
+            children: n.toLocaleString()
           })]
+        }, label2))
+      }), /* @__PURE__ */ jsxs("p", {
+        className: "o-muted os-note",
+        children: [d.from || d.to ? /* @__PURE__ */ jsxs(Fragment, {
+          children: ["Counts are for orders placed ", d.from ? `from ${d.from} ` : "", d.to ? `to ${d.to}` : "", d.q ? ` matching “${d.q}”` : "", "."]
+        }) : d.q ? /* @__PURE__ */ jsxs(Fragment, {
+          children: ["Counts are for orders matching “", d.q, "”."]
+        }) : /* @__PURE__ */ jsxs(Fragment, {
+          children: ["Counts cover all ", d.counts.total.toLocaleString(), " synced orders."]
+        }), " ", "Each order is in one status only. Delivered never includes RTO or Cancelled orders; RTO is set only after Delhivery's tracking (by the tracking id) confirms the parcel came back, and Cancelled holds only cancelled orders (Fulfilled = sent, not yet delivered).", ((_c = d.sync) == null ? void 0 : _c.lastSyncAt) && /* @__PURE__ */ jsxs(Fragment, {
+          children: [" Last sync ", when(d.sync.lastSyncAt), "."]
+        })]
+      }), /* @__PURE__ */ jsxs(Card, {
+        title: "Delivery Charges",
+        action: d.delhivery.configured ? /* @__PURE__ */ jsx(Badge, {
+          tone: "success",
+          children: "Delhivery connected"
+        }) : /* @__PURE__ */ jsx(Badge, {
+          tone: "warning",
+          children: "Delhivery not set up"
+        }),
+        children: [/* @__PURE__ */ jsxs("div", {
+          className: "d-kpis os-dc",
+          children: [/* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "Total delivery charges"
+            }), /* @__PURE__ */ jsxs("div", {
+              className: "d-kpi-value",
+              children: ["₹", d.delivery.total.toLocaleString("en-IN")]
+            })]
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "Forward (to the customer)"
+            }), /* @__PURE__ */ jsxs("div", {
+              className: "d-kpi-value",
+              children: ["₹", d.delivery.forward.toLocaleString("en-IN")]
+            })]
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsxs("div", {
+              className: "d-kpi-label",
+              children: ["RTO (return trip)", d.delivery.rtoOrders ? ` · ${d.delivery.rtoOrders} orders` : ""]
+            }), /* @__PURE__ */ jsxs("div", {
+              className: "d-kpi-value",
+              style: d.delivery.rto ? {
+                color: "#d92b22"
+              } : void 0,
+              children: ["₹", d.delivery.rto.toLocaleString("en-IN")]
+            })]
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "Average per order"
+            }), /* @__PURE__ */ jsxs("div", {
+              className: "d-kpi-value",
+              children: ["₹", d.delivery.average.toLocaleString("en-IN")]
+            })]
+          })]
+        }), /* @__PURE__ */ jsxs("p", {
+          className: "o-muted os-note",
+          style: {
+            margin: "8px 0 10px"
+          },
+          children: ["For the ", d.delivery.orders.toLocaleString(), " dispatched order", d.delivery.orders === 1 ? "" : "s", " shown by the filters above (", d.delivery.withCharge.toLocaleString(), " with a charge", d.delivery.missing ? /* @__PURE__ */ jsxs(Fragment, {
+            children: [", ", /* @__PURE__ */ jsxs("b", {
+              children: [d.delivery.missing.toLocaleString(), " without one yet"]
+            })]
+          }) : "", "). Cancelled orders and orders not yet dispatched are not counted.", d.delivery.typed ? ` ₹${d.delivery.typed.toLocaleString("en-IN")} of the total was typed by you.` : "", d.delivery.shopify ? ` ₹${d.delivery.shopify.toLocaleString("en-IN")} is the shipping the customer paid in Shopify (no Delhivery charge yet), not a Delhivery cost.` : "", " A returned (RTO) order costs its forward trip plus the return trip."]
+        }), !d.delhivery.configured ? /* @__PURE__ */ jsxs(Banner, {
+          tone: "warning",
+          children: ["Delhivery is not set up on the server. Add these in the server settings (Hostinger → Environment variables), then restart the app: ", /* @__PURE__ */ jsx("b", {
+            children: d.delhivery.missing.join(", ")
+          }), ". Optional: DELHIVERY_DEFAULT_WEIGHT_G (grams per piece when Shopify has no weight, default 500), DELHIVERY_MODE (S surface or E express, default S)."]
+        }) : /* @__PURE__ */ jsxs("div", {
+          className: "o-row",
+          style: {
+            gap: 10,
+            flexWrap: "wrap"
+          },
+          children: [/* @__PURE__ */ jsx(Form, {
+            method: "post",
+            children: /* @__PURE__ */ jsxs("button", {
+              name: "intent",
+              value: "freight-fetch",
+              disabled: busy2,
+              children: ["Fetch Delhivery charges", d.delhivery.pending ? ` (${d.delhivery.pending} waiting)` : ""]
+            })
+          }), /* @__PURE__ */ jsx(Form, {
+            method: "post",
+            onSubmit: (e) => {
+              if (!window.confirm("Fetch the Delhivery charge again for ALL dispatched orders? Charges you typed are kept.")) e.preventDefault();
+            },
+            children: /* @__PURE__ */ jsx("button", {
+              className: "ghost",
+              name: "intent",
+              value: "freight-reset",
+              disabled: busy2,
+              children: "Recalculate all"
+            })
+          }), /* @__PURE__ */ jsx("span", {
+            className: "o-muted",
+            children: "New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Hover the Freight cell of an order to see why one failed."
+          })]
+        })]
+      }), /* @__PURE__ */ jsxs(Card, {
+        title: `Counters by ${d.kind}`,
+        action: /* @__PURE__ */ jsx("div", {
+          className: "d-range",
+          role: "group",
+          "aria-label": "Group counters by",
+          children: [["day", "Daily"], ["week", "Weekly"], ["month", "Monthly"], ["year", "Yearly"]].map(([k, label2]) => /* @__PURE__ */ jsx(Link, {
+            to: link({
+              period: k,
+              page: "1"
+            }),
+            className: d.kind === k ? "on" : "",
+            preventScrollReset: true,
+            children: label2
+          }, k))
+        }),
+        children: [/* @__PURE__ */ jsxs("p", {
+          className: "o-muted os-note",
+          style: {
+            margin: "0 0 10px"
+          },
+          children: ["Orders are grouped by the date they were placed. The status is each order's status right now, and every order is in exactly one of Delivered, Fulfilled (sent, not yet delivered), Unfulfilled, Cancelled or RTO, so each row adds up to its total.", d.kind === "week" ? " Weeks run Monday to Sunday." : "", " Click a row to list just those orders."]
+        }), /* @__PURE__ */ jsx("div", {
+          className: "os-scroll",
+          children: /* @__PURE__ */ jsxs("table", {
+            className: "os-periods",
+            children: [/* @__PURE__ */ jsx("thead", {
+              children: /* @__PURE__ */ jsxs("tr", {
+                children: [/* @__PURE__ */ jsx("th", {
+                  children: d.kind === "day" ? "Day" : d.kind === "week" ? "Week" : d.kind === "month" ? "Month" : "Year"
+                }), /* @__PURE__ */ jsx("th", {
+                  children: "Total Orders"
+                }), /* @__PURE__ */ jsx("th", {
+                  children: "Delivered"
+                }), /* @__PURE__ */ jsx("th", {
+                  children: "Fulfilled"
+                }), /* @__PURE__ */ jsx("th", {
+                  children: "Unfulfilled"
+                }), /* @__PURE__ */ jsx("th", {
+                  children: "Cancelled"
+                }), /* @__PURE__ */ jsx("th", {
+                  children: "RTO"
+                })]
+              })
+            }), /* @__PURE__ */ jsx("tbody", {
+              children: d.periods.map((r) => {
+                const on = d.from === r.from && d.to === r.to;
+                return /* @__PURE__ */ jsxs("tr", {
+                  className: `${r.current ? "cur" : ""}${on ? " on" : ""}`,
+                  children: [/* @__PURE__ */ jsxs("td", {
+                    children: [/* @__PURE__ */ jsx(Link, {
+                      to: link({
+                        from: on ? "" : r.from,
+                        to: on ? "" : r.to,
+                        status: "",
+                        page: "1"
+                      }),
+                      preventScrollReset: true,
+                      children: r.label
+                    }), r.current && /* @__PURE__ */ jsx("span", {
+                      className: "os-now",
+                      children: "now"
+                    })]
+                  }), /* @__PURE__ */ jsx("td", {
+                    children: /* @__PURE__ */ jsx("b", {
+                      children: r.total
+                    })
+                  }), /* @__PURE__ */ jsx("td", {
+                    className: "c-Delivered",
+                    children: r.Delivered
+                  }), /* @__PURE__ */ jsx("td", {
+                    className: "c-Fulfilled",
+                    children: r.Fulfilled
+                  }), /* @__PURE__ */ jsx("td", {
+                    className: "c-Unfulfilled",
+                    children: r.Unfulfilled
+                  }), /* @__PURE__ */ jsx("td", {
+                    className: "c-Cancelled",
+                    children: r.Cancelled
+                  }), /* @__PURE__ */ jsx("td", {
+                    className: "c-RTO",
+                    children: r.RTO
+                  })]
+                }, r.key);
+              })
+            })]
+          })
+        })]
+      }), (d.q || d.status || d.from || d.to) && /* @__PURE__ */ jsx("p", {
+        className: "o-muted os-note",
+        children: /* @__PURE__ */ jsxs(Link, {
+          to: link({
+            tab: "sheet",
+            page: "1"
+          }),
+          children: ["Open the ", d.listed.toLocaleString(), " matching order", d.listed === 1 ? "" : "s", " in the Sheet →"]
         })
       })]
-    }), /* @__PURE__ */ jsxs("div", {
-      className: "os-bar",
-      children: [/* @__PURE__ */ jsxs(Form, {
-        method: "get",
-        className: "o-row",
-        children: [/* @__PURE__ */ jsx("input", {
-          name: "q",
-          defaultValue: d.q,
-          placeholder: "Search order, name, mobile, product, AWB",
-          "aria-label": "Search orders",
-          style: {
-            width: 300
-          }
-        }), d.status && /* @__PURE__ */ jsx("input", {
-          type: "hidden",
-          name: "status",
-          value: d.status
-        }), d.kind !== "week" && /* @__PURE__ */ jsx("input", {
-          type: "hidden",
-          name: "period",
-          value: d.kind
-        }), d.from && /* @__PURE__ */ jsx("input", {
-          type: "hidden",
-          name: "from",
-          value: d.from
-        }), d.to && /* @__PURE__ */ jsx("input", {
-          type: "hidden",
-          name: "to",
-          value: d.to
-        }), /* @__PURE__ */ jsx("button", {
-          className: "ghost",
-          children: "Search"
-        }), (d.q || d.status || d.from || d.to) && /* @__PURE__ */ jsx(Link, {
+    }), d.tab === "sheet" && /* @__PURE__ */ jsxs(Fragment, {
+      children: [/* @__PURE__ */ jsxs("div", {
+        className: "os-bar",
+        children: [/* @__PURE__ */ jsxs(Form, {
+          method: "get",
+          className: "o-row",
+          children: [/* @__PURE__ */ jsx("input", {
+            type: "hidden",
+            name: "tab",
+            value: "sheet"
+          }), /* @__PURE__ */ jsx("input", {
+            name: "q",
+            defaultValue: d.q,
+            placeholder: "Search order, name, mobile, product, AWB",
+            "aria-label": "Search orders",
+            style: {
+              width: 300
+            }
+          }), d.status && /* @__PURE__ */ jsx("input", {
+            type: "hidden",
+            name: "status",
+            value: d.status
+          }), d.kind !== "week" && /* @__PURE__ */ jsx("input", {
+            type: "hidden",
+            name: "period",
+            value: d.kind
+          }), /* @__PURE__ */ jsxs("label", {
+            className: "os-date",
+            children: ["Order date from ", /* @__PURE__ */ jsx("input", {
+              type: "date",
+              name: "from",
+              defaultValue: d.from,
+              max: d.to || void 0,
+              "aria-label": "Order date from"
+            })]
+          }), /* @__PURE__ */ jsxs("label", {
+            className: "os-date",
+            children: ["to ", /* @__PURE__ */ jsx("input", {
+              type: "date",
+              name: "to",
+              defaultValue: d.to,
+              min: d.from || void 0,
+              "aria-label": "Order date to"
+            })]
+          }), /* @__PURE__ */ jsx("button", {
+            className: "ghost",
+            children: "Search"
+          }), (d.q || d.status || d.from || d.to) && /* @__PURE__ */ jsx(Link, {
+            to: link({
+              q: "",
+              status: "",
+              from: "",
+              to: "",
+              page: "1"
+            }),
+            children: "Clear"
+          })]
+        }), /* @__PURE__ */ jsx("div", {
+          className: "os-legend",
+          children: SHEET_STATUSES.map((s) => /* @__PURE__ */ jsxs("span", {
+            children: [/* @__PURE__ */ jsx("i", {
+              className: `st-${s}`
+            }), s]
+          }, s))
+        })]
+      }), /* @__PURE__ */ jsxs("div", {
+        className: "o-row os-presets",
+        role: "group",
+        "aria-label": "Order date shortcuts",
+        children: [/* @__PURE__ */ jsx("span", {
+          className: "o-muted",
+          children: "Order date:"
+        }), [["Today", today, today], ["Yesterday", yesterday, yesterday], ["Last 7 days", weekAgo, today], ["This month", monthStart, today]].map(([label2, from, to]) => /* @__PURE__ */ jsx(Link, {
           to: link({
-            q: "",
-            status: "",
+            from,
+            to,
+            page: "1"
+          }),
+          className: d.from === from && d.to === to ? "on" : "",
+          preventScrollReset: true,
+          children: label2
+        }, label2)), (d.from || d.to) && /* @__PURE__ */ jsx(Link, {
+          to: link({
             from: "",
             to: "",
             page: "1"
           }),
-          children: "Clear"
+          preventScrollReset: true,
+          children: "All dates"
+        }), (d.from || d.to) && /* @__PURE__ */ jsxs("span", {
+          className: "o-muted",
+          children: ["showing orders placed ", d.from ? `from ${d.from} ` : "", d.to ? `to ${d.to}` : "", " · ", d.listed.toLocaleString(), " found"]
+        })]
+      }), /* @__PURE__ */ jsxs("details", {
+        className: "os-export",
+        children: [/* @__PURE__ */ jsxs("summary", {
+          children: [/* @__PURE__ */ jsx(Download, {
+            size: 14,
+            style: {
+              verticalAlign: -2,
+              marginRight: 6
+            }
+          }), "Download CSV"]
+        }), /* @__PURE__ */ jsxs("div", {
+          className: "os-export-body",
+          children: [/* @__PURE__ */ jsxs("div", {
+            className: "o-row",
+            style: {
+              gap: 10,
+              marginBottom: 8
+            },
+            children: [/* @__PURE__ */ jsx("b", {
+              children: "Columns to download"
+            }), /* @__PURE__ */ jsx("button", {
+              type: "button",
+              className: "ghost",
+              onClick: () => pickCols(COLS.map((c) => c.key)),
+              children: "Select all"
+            }), /* @__PURE__ */ jsx("button", {
+              type: "button",
+              className: "ghost",
+              onClick: () => pickCols([]),
+              children: "Select none"
+            })]
+          }), /* @__PURE__ */ jsx("div", {
+            className: "os-export-cols",
+            children: COLS.map((c) => /* @__PURE__ */ jsxs("label", {
+              children: [/* @__PURE__ */ jsx("input", {
+                type: "checkbox",
+                checked: expCols.includes(c.key),
+                onChange: (e) => pickCols(e.target.checked ? [...expCols, c.key] : expCols.filter((k) => k !== c.key))
+              }), " ", c.label]
+            }, c.key))
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "o-row",
+            style: {
+              gap: 16,
+              marginTop: 10,
+              flexWrap: "wrap"
+            },
+            children: [/* @__PURE__ */ jsxs("label", {
+              children: [/* @__PURE__ */ jsx("input", {
+                type: "radio",
+                name: "exp-scope",
+                checked: expScope === "all",
+                onChange: () => setExpScope("all")
+              }), " All ", d.listed.toLocaleString(), " order", d.listed === 1 ? "" : "s", " matching the search and status"]
+            }), /* @__PURE__ */ jsxs("label", {
+              children: [/* @__PURE__ */ jsx("input", {
+                type: "radio",
+                name: "exp-scope",
+                checked: expScope === "page",
+                onChange: () => setExpScope("page")
+              }), " Only this page"]
+            }), /* @__PURE__ */ jsx("button", {
+              type: "button",
+              disabled: !expCols.length || exp.state !== "idle",
+              onClick: () => exp.submit({
+                intent: "export",
+                scope: expScope,
+                qs: window.location.search
+              }, {
+                method: "post"
+              }),
+              children: exp.state !== "idle" ? "Preparing…" : `Download (${expCols.length} column${expCols.length === 1 ? "" : "s"})`
+            })]
+          }), exp.data && "export" in exp.data && ((_d = exp.data.export) == null ? void 0 : _d.truncated) && /* @__PURE__ */ jsxs("p", {
+            className: "o-muted",
+            children: ["Only the newest 20,000 of ", exp.data.export.total.toLocaleString(), " orders were downloaded. Narrow the search to get the rest."]
+          }), /* @__PURE__ */ jsx("p", {
+            className: "o-muted",
+            style: {
+              margin: "6px 0 0"
+            },
+            children: "One row per item; the order details are repeated on each item's row. Opens in Excel and Google Sheets."
+          })]
         })]
       }), /* @__PURE__ */ jsx("div", {
-        className: "os-legend",
-        children: SHEET_STATUSES.map((s) => /* @__PURE__ */ jsxs("span", {
-          children: [/* @__PURE__ */ jsx("i", {
-            className: `st-${s}`
-          }), s]
-        }, s))
-      })]
-    }), /* @__PURE__ */ jsx("div", {
-      className: "os-wrap",
-      role: "region",
-      "aria-label": "Order calling sheet",
-      children: /* @__PURE__ */ jsxs("table", {
-        className: "os",
-        children: [/* @__PURE__ */ jsx("thead", {
-          children: /* @__PURE__ */ jsxs("tr", {
-            children: [COLS.map((c) => /* @__PURE__ */ jsx("th", {
-              style: {
-                minWidth: c.w
-              },
-              children: c.label
-            }, c.key)), /* @__PURE__ */ jsx("th", {
-              "aria-label": "Row actions",
-              style: {
-                minWidth: 36
-              }
-            })]
-          })
-        }), /* @__PURE__ */ jsxs("tbody", {
-          children: [d.rows.length === 0 && /* @__PURE__ */ jsx("tr", {
-            children: /* @__PURE__ */ jsx("td", {
-              colSpan: COLS.length + 1,
-              className: "d-empty",
-              children: "No orders to show."
-            })
-          }), d.rows.flatMap((r) => (r.items.length ? r.items : [null]).map((it, i) => {
-            const first = i === 0;
-            const row = it ? {
-              ...r,
-              v: {
-                ...r.v,
-                productName: it.name,
-                qty: it.quantity,
-                unitPrice: it.unitPrice
-              }
-            } : r;
-            return /* @__PURE__ */ jsxs("tr", {
-              className: `os-row st-${r.status}${first ? "" : " os-sub"}`,
-              children: [COLS.map((c) => first || ITEM_COLS.has(c.key) ? /* @__PURE__ */ jsx("td", {
-                className: c.key === "profitLoss" && profitTone(r.v.profitLoss) ? `pl-${profitTone(r.v.profitLoss)}` : c.key === "deliveryCharges" && r.v.deliverySource ? `dc-${r.v.deliverySource}` : void 0,
-                title: c.key === "deliveryCharges" ? DC_TITLE[String(r.v.deliverySource ?? "")] : c.key === "freightForward" && r.v.freightNote ? String(r.v.freightNote) : void 0,
-                children: first || c.key !== "orderName" ? /* @__PURE__ */ jsx(Cell, {
-                  row,
-                  col: c
-                }) : /* @__PURE__ */ jsx("span", {
-                  className: "os-ro os-dim",
-                  title: String(r.v.orderName ?? ""),
-                  children: String(r.v.orderName ?? "")
-                })
-              }, c.key) : /* @__PURE__ */ jsx("td", {}, c.key)), /* @__PURE__ */ jsx("td", {
-                children: first && r.isManual && /* @__PURE__ */ jsxs(Form, {
-                  method: "post",
-                  onSubmit: (e) => {
-                    if (!window.confirm("Delete this row?")) e.preventDefault();
-                  },
-                  children: [/* @__PURE__ */ jsx("input", {
-                    type: "hidden",
-                    name: "id",
-                    value: r.id
-                  }), /* @__PURE__ */ jsx("button", {
-                    name: "intent",
-                    value: "delete",
-                    className: "o-icon",
-                    "aria-label": "Delete row",
-                    title: "Delete row",
-                    children: /* @__PURE__ */ jsx(X, {
-                      size: 14
+        className: "os-wrap os-tall",
+        role: "region",
+        "aria-label": "Order calling sheet",
+        children: /* @__PURE__ */ jsxs("table", {
+          className: "os",
+          children: [/* @__PURE__ */ jsx("thead", {
+            children: /* @__PURE__ */ jsxs("tr", {
+              children: [cols.map((c) => /* @__PURE__ */ jsx("th", {
+                className: c.key in left ? "os-frozen" : void 0,
+                style: {
+                  minWidth: c.w,
+                  ...frozenStyle(c, 6, 0)
+                },
+                children: /* @__PURE__ */ jsxs("span", {
+                  className: "os-th",
+                  children: [c.label, /* @__PURE__ */ jsx("button", {
+                    type: "button",
+                    className: `os-pin${c.key in left ? " on" : ""}`,
+                    onClick: () => toggleFreeze(c.key),
+                    "aria-pressed": c.key in left,
+                    "aria-label": c.key in left ? `Unfreeze ${c.label}` : `Freeze ${c.label}`,
+                    title: c.key in left ? "Unfreeze this column" : "Freeze this column (keeps it visible while you scroll sideways)",
+                    children: c.key in left ? /* @__PURE__ */ jsx(PinOff, {
+                      size: 12
+                    }) : /* @__PURE__ */ jsx(Pin, {
+                      size: 12
                     })
                   })]
                 })
+              }, c.key)), /* @__PURE__ */ jsx("th", {
+                "aria-label": "Row actions",
+                style: {
+                  minWidth: 36
+                }
               })]
-            }, `${r.id}-${i}`);
-          }))]
-        })]
-      })
-    }), d.pages > 1 && /* @__PURE__ */ jsxs("div", {
-      className: "o-row",
-      style: {
-        marginTop: 12,
-        justifyContent: "space-between"
-      },
-      children: [/* @__PURE__ */ jsxs("span", {
-        className: "o-muted",
-        children: ["Page ", d.page, " of ", d.pages, " · ", d.listed.toLocaleString(), " orders"]
-      }), /* @__PURE__ */ jsxs("div", {
+            })
+          }), /* @__PURE__ */ jsxs("tbody", {
+            children: [d.rows.length === 0 && /* @__PURE__ */ jsx("tr", {
+              children: /* @__PURE__ */ jsx("td", {
+                colSpan: COLS.length + 1,
+                className: "d-empty",
+                children: d.q || d.status ? "No orders match." : "No orders to show."
+              })
+            }), d.rows.flatMap((r) => (r.items.length ? r.items : [null]).map((it, i) => {
+              const first = i === 0;
+              const row = it ? {
+                ...r,
+                v: {
+                  ...r.v,
+                  productName: it.name,
+                  qty: it.quantity,
+                  unitPrice: it.unitPrice
+                }
+              } : r;
+              return /* @__PURE__ */ jsxs("tr", {
+                className: `os-row st-${r.status}${first ? "" : " os-sub"}`,
+                children: [cols.map((c) => first || ITEM_COLS.has(c.key) ? /* @__PURE__ */ jsx("td", {
+                  style: frozenStyle(c, 3),
+                  className: [c.key in left ? "os-frozen" : "", c.key === "profitLoss" && profitTone(r.v.profitLoss) ? `pl-${profitTone(r.v.profitLoss)}` : c.key === "deliveryCharges" && r.v.deliverySource ? `dc-${r.v.deliverySource}` : ""].filter(Boolean).join(" ") || void 0,
+                  title: c.key === "deliveryCharges" ? DC_TITLE[String(r.v.deliverySource ?? "")] : c.key === "freightForward" && r.v.freightNote ? String(r.v.freightNote) : void 0,
+                  children: first || c.key !== "orderName" ? /* @__PURE__ */ jsx(Cell, {
+                    row,
+                    col: c
+                  }) : /* @__PURE__ */ jsx("span", {
+                    className: "os-ro os-dim",
+                    title: String(r.v.orderName ?? ""),
+                    children: String(r.v.orderName ?? "")
+                  })
+                }, c.key) : /* @__PURE__ */ jsx("td", {
+                  style: frozenStyle(c, 3),
+                  className: c.key in left ? "os-frozen" : void 0
+                }, c.key)), /* @__PURE__ */ jsx("td", {
+                  children: first && r.isManual && /* @__PURE__ */ jsxs(Form, {
+                    method: "post",
+                    onSubmit: (e) => {
+                      if (!window.confirm("Delete this row?")) e.preventDefault();
+                    },
+                    children: [/* @__PURE__ */ jsx("input", {
+                      type: "hidden",
+                      name: "id",
+                      value: r.id
+                    }), /* @__PURE__ */ jsx("button", {
+                      name: "intent",
+                      value: "delete",
+                      className: "o-icon",
+                      "aria-label": "Delete row",
+                      title: "Delete row",
+                      children: /* @__PURE__ */ jsx(X, {
+                        size: 14
+                      })
+                    })]
+                  })
+                })]
+              }, `${r.id}-${i}`);
+            }))]
+          })]
+        })
+      }), d.pages > 1 && /* @__PURE__ */ jsxs("div", {
         className: "o-row",
-        children: [d.page > 1 && /* @__PURE__ */ jsx(Link, {
-          to: link({
-            page: String(d.page - 1)
-          }),
-          children: "← Newer"
-        }), d.page < d.pages && /* @__PURE__ */ jsx(Link, {
-          to: link({
-            page: String(d.page + 1)
-          }),
-          children: "Older →"
+        style: {
+          marginTop: 12,
+          justifyContent: "space-between"
+        },
+        children: [/* @__PURE__ */ jsxs("span", {
+          className: "o-muted",
+          children: ["Page ", d.page, " of ", d.pages, " · ", d.listed.toLocaleString(), " orders"]
+        }), /* @__PURE__ */ jsxs("div", {
+          className: "o-row",
+          children: [d.page > 1 && /* @__PURE__ */ jsx(Link, {
+            to: link({
+              page: String(d.page - 1)
+            }),
+            children: "← Newer"
+          }), d.page < d.pages && /* @__PURE__ */ jsx(Link, {
+            to: link({
+              page: String(d.page + 1)
+            }),
+            children: "Older →"
+          })]
         })]
       })]
     })]
@@ -17422,15 +17930,15 @@ async function post(op, body = {}) {
   if (!res.ok) throw new Error(String(j.error ?? `Request failed (${res.status})`));
   return j;
 }
-const ago = (iso) => {
-  const s = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 1e3));
+const ago = (iso2) => {
+  const s = Math.max(1, Math.round((Date.now() - new Date(iso2).getTime()) / 1e3));
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
 };
 const Ago = ({
-  iso
+  iso: iso2
 }) => /* @__PURE__ */ jsx("span", {
   suppressHydrationWarning: true,
-  children: ago(iso)
+  children: ago(iso2)
 });
 const FIELD = {
   seoTitle: "SEO title",
@@ -19379,7 +19887,7 @@ const route34 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.definePrope
   headers,
   loader
 }, Symbol.toStringTag, { value: "Module" }));
-const serverManifest = { "entry": { "module": "/assets/entry.client-B2DhYD8P.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [] }, "routes": { "root": { "id": "root", "parentId": void 0, "path": "", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/root-Bbx3Gsj_.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/_index/route": { "id": "routes/_index/route", "parentId": "root", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/route-DVOni--r.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/health": { "id": "routes/health", "parentId": "root", "path": "health", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/health-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/auth.$": { "id": "routes/auth.$", "parentId": "root", "path": "auth/*", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/auth._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.scopes_update": { "id": "routes/webhooks.app.scopes_update", "parentId": "root", "path": "webhooks/app/scopes_update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.scopes_update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.uninstalled": { "id": "routes/webhooks.app.uninstalled", "parentId": "root", "path": "webhooks/app/uninstalled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.uninstalled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.cancelled": { "id": "routes/webhooks.orders.cancelled", "parentId": "root", "path": "webhooks/orders/cancelled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.cancelled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.create": { "id": "routes/webhooks.orders.create", "parentId": "root", "path": "webhooks/orders/create", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.create-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.updated": { "id": "routes/webhooks.orders.updated", "parentId": "root", "path": "webhooks/orders/updated", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.updated-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.products.update": { "id": "routes/webhooks.products.update", "parentId": "root", "path": "webhooks/products/update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.products.update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.avatar.$id": { "id": "routes/api.avatar.$id", "parentId": "root", "path": "api/avatar/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.avatar._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.chat": { "id": "routes/api.chat", "parentId": "root", "path": "api/chat", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.chat-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.image-editor.$": { "id": "routes/api.image-editor.$", "parentId": "root", "path": "api/image-editor/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.image-editor._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.media.$id": { "id": "routes/api.media.$id", "parentId": "root", "path": "api/media/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.media._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.send": { "id": "routes/api.send", "parentId": "root", "path": "api/send", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.send-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.seo.$": { "id": "routes/api.seo.$", "parentId": "root", "path": "api/seo/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.seo._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.webhooks.whatsapp": { "id": "routes/api.webhooks.whatsapp", "parentId": "root", "path": "api/webhooks/whatsapp", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.webhooks.whatsapp-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app": { "id": "routes/app", "parentId": "root", "path": "app", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": true, "module": "/assets/app-3mgWJujf.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/x-CUdg-5nA.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/sparkles-DEkIhHE9.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app._index": { "id": "routes/app._index", "parentId": "routes/app", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app._index-DhwOwwuI.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/circle-check-CdACTwfw.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.billing-data": { "id": "routes/app.billing-data", "parentId": "routes/app", "path": "billing-data", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.billing-data-z6T6wYvQ.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.conversations": { "id": "routes/app.conversations", "parentId": "routes/app", "path": "conversations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.conversations-DFKp-DzS.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.enquiries": { "id": "routes/app.enquiries", "parentId": "routes/app", "path": "enquiries", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.enquiries-D5k6QdFp.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-bulk": { "id": "routes/app.image-bulk", "parentId": "routes/app", "path": "image-bulk", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-bulk-Biz3GsgO.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/image-editor-Dkh2175b.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-editor": { "id": "routes/app.image-editor", "parentId": "routes/app", "path": "image-editor", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-editor-DBmIUyk-.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-products": { "id": "routes/app.image-products", "parentId": "routes/app", "path": "image-products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-products-CPdL2U14.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.integrations": { "id": "routes/app.integrations", "parentId": "routes/app", "path": "integrations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.integrations-lbf5E_tw.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.logs": { "id": "routes/app.logs", "parentId": "routes/app", "path": "logs", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.logs-Bda31WVv.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.order-sheet": { "id": "routes/app.order-sheet", "parentId": "routes/app", "path": "order-sheet", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.order-sheet-B35SlfDm.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/x-CUdg-5nA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.orders": { "id": "routes/app.orders", "parentId": "routes/app", "path": "orders", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.orders-0hVLtLmc.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.products": { "id": "routes/app.products", "parentId": "routes/app", "path": "products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.products-vrOF8-7e.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.quick-replies": { "id": "routes/app.quick-replies", "parentId": "routes/app", "path": "quick-replies", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.quick-replies-DKKEx323.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.seo": { "id": "routes/app.seo", "parentId": "routes/app", "path": "seo", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.seo-DBQrE-8C.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/circle-check-CdACTwfw.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js", "/assets/download-B5lLFQ81.js", "/assets/rotate-ccw-BprJTMCp.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.settings": { "id": "routes/app.settings", "parentId": "routes/app", "path": "settings", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.settings-ClZwSu9l.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.waiting": { "id": "routes/app.waiting", "parentId": "routes/app", "path": "waiting", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/app.waiting-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.whatsapp-web": { "id": "routes/app.whatsapp-web", "parentId": "routes/app", "path": "whatsapp-web", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.whatsapp-web-6X5SYdWT.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 } }, "url": "/assets/manifest-8e0d7283.js", "version": "8e0d7283", "sri": void 0 };
+const serverManifest = { "entry": { "module": "/assets/entry.client-B2DhYD8P.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [] }, "routes": { "root": { "id": "root", "parentId": void 0, "path": "", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/root-Bbx3Gsj_.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/_index/route": { "id": "routes/_index/route", "parentId": "root", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/route-DVOni--r.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/health": { "id": "routes/health", "parentId": "root", "path": "health", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/health-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/auth.$": { "id": "routes/auth.$", "parentId": "root", "path": "auth/*", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/auth._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.scopes_update": { "id": "routes/webhooks.app.scopes_update", "parentId": "root", "path": "webhooks/app/scopes_update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.scopes_update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.uninstalled": { "id": "routes/webhooks.app.uninstalled", "parentId": "root", "path": "webhooks/app/uninstalled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.uninstalled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.cancelled": { "id": "routes/webhooks.orders.cancelled", "parentId": "root", "path": "webhooks/orders/cancelled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.cancelled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.create": { "id": "routes/webhooks.orders.create", "parentId": "root", "path": "webhooks/orders/create", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.create-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.updated": { "id": "routes/webhooks.orders.updated", "parentId": "root", "path": "webhooks/orders/updated", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.updated-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.products.update": { "id": "routes/webhooks.products.update", "parentId": "root", "path": "webhooks/products/update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.products.update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.avatar.$id": { "id": "routes/api.avatar.$id", "parentId": "root", "path": "api/avatar/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.avatar._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.chat": { "id": "routes/api.chat", "parentId": "root", "path": "api/chat", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.chat-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.image-editor.$": { "id": "routes/api.image-editor.$", "parentId": "root", "path": "api/image-editor/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.image-editor._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.media.$id": { "id": "routes/api.media.$id", "parentId": "root", "path": "api/media/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.media._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.send": { "id": "routes/api.send", "parentId": "root", "path": "api/send", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.send-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.seo.$": { "id": "routes/api.seo.$", "parentId": "root", "path": "api/seo/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.seo._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.webhooks.whatsapp": { "id": "routes/api.webhooks.whatsapp", "parentId": "root", "path": "api/webhooks/whatsapp", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.webhooks.whatsapp-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app": { "id": "routes/app", "parentId": "root", "path": "app", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": true, "module": "/assets/app-PvawTcA5.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/x-CUdg-5nA.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/layout-dashboard-PTsrsAOL.js", "/assets/sparkles-DEkIhHE9.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app._index": { "id": "routes/app._index", "parentId": "routes/app", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app._index-B4wr5CFa.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/circle-check-CdACTwfw.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.billing-data": { "id": "routes/app.billing-data", "parentId": "routes/app", "path": "billing-data", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.billing-data-z6T6wYvQ.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.conversations": { "id": "routes/app.conversations", "parentId": "routes/app", "path": "conversations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.conversations-DFKp-DzS.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.enquiries": { "id": "routes/app.enquiries", "parentId": "routes/app", "path": "enquiries", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.enquiries-D5k6QdFp.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-bulk": { "id": "routes/app.image-bulk", "parentId": "routes/app", "path": "image-bulk", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-bulk-Biz3GsgO.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/image-editor-Dkh2175b.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-editor": { "id": "routes/app.image-editor", "parentId": "routes/app", "path": "image-editor", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-editor-DBmIUyk-.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-products": { "id": "routes/app.image-products", "parentId": "routes/app", "path": "image-products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-products-CPdL2U14.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.integrations": { "id": "routes/app.integrations", "parentId": "routes/app", "path": "integrations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.integrations-lbf5E_tw.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.logs": { "id": "routes/app.logs", "parentId": "routes/app", "path": "logs", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.logs-Bda31WVv.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.order-sheet": { "id": "routes/app.order-sheet", "parentId": "routes/app", "path": "order-sheet", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.order-sheet-DZEjOUW1.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/layout-dashboard-PTsrsAOL.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/download-B5lLFQ81.js", "/assets/x-CUdg-5nA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.orders": { "id": "routes/app.orders", "parentId": "routes/app", "path": "orders", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.orders-0hVLtLmc.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.products": { "id": "routes/app.products", "parentId": "routes/app", "path": "products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.products-vrOF8-7e.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.quick-replies": { "id": "routes/app.quick-replies", "parentId": "routes/app", "path": "quick-replies", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.quick-replies-DKKEx323.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.seo": { "id": "routes/app.seo", "parentId": "routes/app", "path": "seo", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.seo-DBQrE-8C.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/circle-check-CdACTwfw.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js", "/assets/download-B5lLFQ81.js", "/assets/rotate-ccw-BprJTMCp.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.settings": { "id": "routes/app.settings", "parentId": "routes/app", "path": "settings", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.settings-ClZwSu9l.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.waiting": { "id": "routes/app.waiting", "parentId": "routes/app", "path": "waiting", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/app.waiting-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.whatsapp-web": { "id": "routes/app.whatsapp-web", "parentId": "routes/app", "path": "whatsapp-web", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.whatsapp-web-6X5SYdWT.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 } }, "url": "/assets/manifest-1434501d.js", "version": "1434501d", "sri": void 0 };
 const assetsBuildDirectory = "build/client";
 const basename = "/";
 const future = { "unstable_optimizeDeps": false, "v8_passThroughRequests": false, "v8_trailingSlashAwareDataRequests": false, "unstable_previewServerPrerendering": false, "v8_middleware": false, "v8_splitRouteModules": false, "v8_viteEnvironmentApi": false };
