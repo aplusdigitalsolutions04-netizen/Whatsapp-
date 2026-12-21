@@ -61,8 +61,8 @@ test("sheet layout: counters on top, headers in row 4, data from row 5", () => {
   assert.deepEqual(w.writes.formulas, [f]);
   const hit = (r: number, c: number, h: number, wd: number) => w.writes.ranges.some((x) => x.join() === [r, c, h, wd].join());
   assert.ok(hit(2, 1, 1, 6), "counters in row 2");
-  assert.ok(hit(4, 1, 1, 33), "header in row 4");
-  assert.ok(hit(5, 1, 2, 33), "orders start at row 5");
+  assert.ok(hit(4, 1, 1, 32), "header in row 4");
+  assert.ok(hit(5, 1, 2, 32), "orders start at row 5");
 });
 
 test("7-day counters: the last 7 days first, to the right of the all-time counters", () => {
@@ -95,6 +95,6 @@ test("7-day counters: the last 7 days first, to the right of the all-time counte
   assert.deepEqual(at2(3, 14, 1, 6)?.values, [[2, 0, 0, 0, 1, 1]], "the 7 days before sit in N3:S3");
   assert.deepEqual(at2(2, 8, 1, 6)?.values, [["Total", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO"]]);
   assert.equal(w.writes.merges.length, 4, "one merged label cell per week");
-  assert.ok(w.writes.ranges.some((r) => r.join() === [4, 1, 1, 33].join()), "the header row is still row 4");
-  assert.ok(w.writes.ranges.some((r) => r.join() === [5, 1, 1, 33].join()), "orders still start at row 5");
+  assert.ok(w.writes.ranges.some((r) => r.join() === [4, 1, 1, 32].join()), "the header row is still row 4");
+  assert.ok(w.writes.ranges.some((r) => r.join() === [5, 1, 1, 32].join()), "orders still start at row 5");
 });

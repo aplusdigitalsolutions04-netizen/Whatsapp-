@@ -5,6 +5,7 @@ import { logEvent } from "./log.server";
 import { scheduleSheetPush } from "./google-sheets.server";
 import { gql, type GqlRunner } from "./shopify-data.server";
 import { ORDER_SHEET_FIELDS } from "./order-map";
+import { parcelKey, skuKeyOf } from "./order-money";
 import { notifyOrder } from "./order-notify.server";
 
 // Fetches the freight of dispatched orders from Delhivery's B2C charges estimator and stores it on the order (freightForward / freightRto).
@@ -56,44 +57,85 @@ export async function fetchEstimate(cfg: DelhiveryConfig, req: EstimateRequest, 
   }
 }
 
-/** The order's weight from Shopify (each variant's weight x quantity). Any problem gives the default weight per piece instead. */
+/**
+ * The order's weight: each item's Shopify weight x quantity; when Shopify has none for a product, the weight typed in the Landing Sheet (grams per piece);
+ * else the default weight per piece. Any problem reading Shopify gives the default weight per piece.
+ */
 async function weightOf(shopifyOrderId: string, shop: string, defaultG: number, run: GqlRunner): Promise<{ grams: number; note: string }> {
   try {
-    const data = await run(shop, `query($id: ID!) { order(id: $id) { lineItems(first: 100) { nodes { quantity currentQuantity variant { inventoryItem { measurement { weight { value unit } } } } } } } }`, { id: `gid://shopify/Order/${shopifyOrderId}` });
+    const data = await run(shop, `query($id: ID!) { order(id: $id) { lineItems(first: 100) { nodes { name sku quantity currentQuantity variant { inventoryItem { measurement { weight { value unit } } } } } } } }`, { id: `gid://shopify/Order/${shopifyOrderId}` });
     const nodes: any[] = data.order?.lineItems?.nodes ?? [];
-    const items = nodes.map((n) => ({ quantity: Number(n.currentQuantity ?? n.quantity ?? 0), weight: n.variant?.inventoryItem?.measurement?.weight ?? null }));
+    const sheet = new Map((await prisma.landingPrice.findMany({ where: { shop, weightG: { gt: 0 } }, select: { skuKey: true, weightG: true } })).map((w) => [w.skuKey, w.weightG as number]));
+    const items = nodes.map((n) => {
+      const shopify = n.variant?.inventoryItem?.measurement?.weight ?? null;
+      const own = Number(shopify?.value) > 0;
+      const typed = sheet.get(skuKeyOf(n.sku, n.name));
+      return { quantity: Number(n.currentQuantity ?? n.quantity ?? 0), weight: own ? shopify : typed ? { value: typed, unit: "GRAMS" } : null };
+    });
     const known = items.filter((i) => i.quantity > 0);
     if (!known.length) return { grams: defaultG, note: "default weight" };
-    const withWeight = known.some((i) => i.weight && Number(i.weight.value) > 0);
-    return { grams: orderWeightG(known, defaultG), note: withWeight ? "" : "default weight" };
+    const withWeight = known.every((i) => i.weight && Number(i.weight.value) > 0);
+    return { grams: orderWeightG(known, defaultG), note: withWeight ? "" : "default weight for some items" };
   } catch {
     return { grams: defaultG, note: "default weight" };
   }
 }
 
-type Row = { id: string; shop: string; shopifyOrderId: string; status: string; paymentType: string | null; amount: number | null; pinCode: string | null; freightForward: number | null; freightRto: number | null; freightAt?: Date | null };
+type Row = {
+  id: string; shop: string; shopifyOrderId: string; status: string; paymentType: string | null; amount: number | null; pinCode: string | null;
+  freightForward: number | null; freightRto: number | null; freightAt?: Date | null;
+  awb?: string | null; trackingNo?: string | null; trackingNos?: string | null; courierWeightG?: number | null;
+};
 
-/** Fetches what this order still needs and stores it. Returns "updated", "failed" or "skipped". */
+/** The other orders that travel in the same parcel (same tracking id), the order itself included. Orders without a shared id are alone. */
+async function parcelOf(row: Row): Promise<Row[]> {
+  const key = parcelKey(row);
+  if (!key) return [row];
+  const mates = (await prisma.orderSheet.findMany({
+    where: { shop: row.shop, isManual: false, status: { not: "Cancelled" }, OR: [{ trackingNo: key }, { awb: key }, { trackingNos: key }] },
+  })) as Row[];
+  const same = mates.filter((m) => parcelKey(m) === key);
+  return same.some((m) => m.id === row.id) ? same : [row, ...same];
+}
+
+/**
+ * Fetches what this order still needs and stores it. Orders in ONE parcel (same tracking id) are fetched together: Delhivery charges the parcel
+ * once (their weights and amounts added), the same number is stored on each order, and the sheet shows each order its equal share (see lib/order-money.ts).
+ * Returns "updated", "failed" or "skipped".
+ */
 export async function fetchFreightForRow(row: Row, cfg: DelhiveryConfig, deps: Deps = {}): Promise<"updated" | "failed" | "skipped"> {
   const run = deps.run ?? gql;
-  const w = await weightOf(row.shopifyOrderId, row.shop, cfg.defaultWeightG, run);
-  const plan = freightPlan({ status: row.status, paymentType: row.paymentType, amount: row.amount, pinCode: row.pinCode }, w.grams);
+  const parcel = await parcelOf(row);
+  const ids = parcel.map((p) => p.id);
+  const weights = await Promise.all(parcel.map((p) => weightOf(p.shopifyOrderId, p.shop, cfg.defaultWeightG, run)));
+  // the weight Delhivery itself charged for the parcel (from its tracking answer) beats our own sum
+  const charged = Math.max(0, ...parcel.map((p) => p.courierWeightG ?? 0));
+  const grams = charged > 0 ? charged : Math.max(1, weights.reduce((a, w) => a + w.grams, 0));
+  const isRto = parcel.some((p) => p.status === "RTO");
+  const cod = parcel.some((p) => p.paymentType === "COD");
+  const plan = freightPlan(
+    { status: isRto ? "RTO" : row.status, paymentType: cod ? "COD" : row.paymentType, amount: parcel.reduce((a, p) => a + (p.amount ?? 0), 0), pinCode: row.pinCode },
+    grams,
+  );
   const now = new Date();
+  const save = (data: Record<string, unknown>) => prisma.orderSheet.updateMany({ where: { id: { in: ids } }, data });
   if (!plan.forward) {
-    await prisma.orderSheet.update({ where: { id: row.id }, data: { freightAt: now, freightNote: `not fetched: ${plan.skip}` } });
+    await save({ freightAt: now, freightNote: `not fetched: ${plan.skip}` });
     return "skipped";
   }
   // a returned order has its forward charge recalculated without the COD fee, so both are asked together
   // the daily refresh: a charge older than a day is asked again (the old number stays if Delhivery cannot answer now)
   const refresh = !!row.freightAt && Date.now() - row.freightAt.getTime() >= REFRESH_AFTER_MS - 60_000 && row.freightForward !== null;
   const needForward = refresh || row.freightForward === null || (plan.rto !== null && row.freightRto === null);
-  const data: Record<string, unknown> = { freightAt: now, freightWeightG: w.grams };
+  const data: Record<string, unknown> = { freightAt: now, freightWeightG: grams };
   const notes: string[] = [];
-  if (w.note) notes.push(w.note);
+  if (charged > 0) notes.push("charged weight");
+  else for (const w of weights) if (w.note && !notes.includes(w.note)) notes.push(w.note);
+  if (parcel.length > 1) notes.push(`${parcel.length} orders in one parcel`);
   if (needForward) {
     const f = await fetchEstimate(cfg, plan.forward, deps.fetchFn);
     if (!f.ok) {
-      await prisma.orderSheet.update({ where: { id: row.id }, data: { freightAt: now, freightNote: f.error } });
+      await save({ freightAt: now, freightNote: f.error });
       return "failed";
     }
     data.freightForward = f.amount;
@@ -103,14 +145,14 @@ export async function fetchFreightForRow(row: Row, cfg: DelhiveryConfig, deps: D
   if (plan.rto && (refresh || row.freightRto === null)) {
     const r = await fetchEstimate(cfg, plan.rto, deps.fetchFn);
     if (!r.ok) {
-      await prisma.orderSheet.update({ where: { id: row.id }, data: { ...data, freightNote: `RTO charge: ${r.error}` } });
+      await save({ ...data, freightNote: `RTO charge: ${r.error}` });
       return "failed";
     }
     data.freightRto = r.amount;
     await (deps.sleep ?? sleepMs)(GAP_MS);
   }
   data.freightNote = notes.join(", ") || null;
-  await prisma.orderSheet.update({ where: { id: row.id }, data });
+  await save(data);
   return "updated";
 }
 
@@ -157,7 +199,11 @@ export async function processFreightQueue(deps: Deps = {}): Promise<{ updated: n
     await clearForeignFreight(deps.shop);
     const rows = await prisma.orderSheet.findMany({ where: { ...(dueWhere(new Date()) as any), ...(deps.shop ? { shop: deps.shop } : {}) }, orderBy: { orderDate: "desc" }, take: BATCH });
     const shops = new Set<string>();
+    const doneParcels = new Set<string>(); // orders of one parcel are fetched together: the others of this round are already done
     for (const r of rows) {
+      const key = parcelKey(r);
+      if (key && doneParcels.has(`${r.shop}:${key}`)) continue;
+      if (key) doneParcels.add(`${r.shop}:${key}`);
       const res = await fetchFreightForRow(r as Row, c.cfg, deps).catch(() => "failed" as const);
       out[res]++;
       if (res === "updated") shops.add(r.shop);
@@ -264,6 +310,11 @@ export async function processTrackingQueue(deps: Deps = {}): Promise<{ checked: 
         continue;
       }
       const data: Record<string, unknown> = { courierStatus: s.status, courierCheckedAt: now };
+      if (s.chargedWeightG && s.chargedWeightG !== r.courierWeightG) {
+        // Delhivery bills this weight: the freight is fetched again with it (the old number stays until the new one arrives)
+        data.courierWeightG = s.chargedWeightG;
+        if (r.freightForward !== null) data.freightAt = new Date(now.getTime() - REFRESH_AFTER_MS);
+      }
       if (s.rto) {
         // confirmed by the courier's tracking: RTO, whatever Shopify says (Delivered, or cancelled afterwards)
         Object.assign(data, { courierRto: true, status: "RTO", remarks: `RTO (${s.status})`, freightAt: null });

@@ -44,6 +44,7 @@ export default [
     route("integrations", "routes/app.integrations.tsx"),
     route("logs", "routes/app.logs.tsx"),
     route("order-sheet", "routes/app.order-sheet.tsx"),
+    route("landing-sheet", "routes/app.landing-sheet.tsx"),
     route("orders", "routes/app.orders.tsx"),
     route("products", "routes/app.products.tsx"),
     route("quick-replies", "routes/app.quick-replies.tsx"),

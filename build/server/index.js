@@ -24,7 +24,7 @@ import { ZipPassThrough, Zip, unzipSync } from "fflate";
 import { fork } from "node:child_process";
 import os from "node:os";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
-import { BellRing, X, ChevronsRight, ChevronsLeft, Menu, LayoutDashboard, MessagesSquare, PackageSearch, ClipboardList, FileSpreadsheet, WandSparkles, SearchCheck, Zap, Sparkles, Smartphone, Plug, ScrollText, Bot, ShoppingBag, AlertTriangle, CheckCircle2, ArrowRight, Users, Phone, ArrowUpRight, ArrowDownRight, Minus, Download, ImagePlus, Store, FileArchive, Play, RotateCcw, Camera, Scissors, Minimize2, Check, Eraser, Crop, Palette, FileImage, ChevronDown, UploadCloud, FolderPlus, Square, Trash2, Search, CloudUpload, Undo2, Table2, Sheet, ExternalLink, PinOff, Pin, Plus, RefreshCw, ScanSearch, ImageOff, FileUp } from "lucide-react";
+import { BellRing, X, ChevronsRight, ChevronsLeft, Menu, LayoutDashboard, MessagesSquare, PackageSearch, ClipboardList, Tags, FileSpreadsheet, WandSparkles, SearchCheck, Zap, Sparkles, Smartphone, Plug, ScrollText, Bot, ShoppingBag, AlertTriangle, CheckCircle2, ArrowRight, Users, Phone, ArrowUpRight, ArrowDownRight, Minus, Download, ImagePlus, Store, FileArchive, Play, RotateCcw, Camera, Scissors, Minimize2, Check, Eraser, Crop, Palette, FileImage, ChevronDown, UploadCloud, FolderPlus, Square, Trash2, Search, CloudUpload, Undo2, Table2, Sheet, ExternalLink, PinOff, Pin, Plus, RefreshCw, ScanSearch, ImageOff, FileUp } from "lucide-react";
 import { useAppBridge } from "@shopify/app-bridge-react";
 if (process.env.NODE_ENV !== "production") {
   if (!global.prismaGlobal) {
@@ -4004,6 +4004,11 @@ function deliveryCharge(r, rtoMode2 = "sum") {
   }
   return { value: null, source: "" };
 }
+function chargedWeightG(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.round(n < 20 ? n * 1e3 : n);
+}
 const trackUrl = (cfg, awbs) => `${cfg.base}/api/v1/packages/json/?waybill=${awbs.map(encodeURIComponent).join(",")}`;
 function isRtoStatus(status, statusType) {
   const s = String(status ?? "");
@@ -4021,7 +4026,7 @@ function parseTracking(json2) {
     const status = String(st.Status ?? "").trim();
     if (!awb || !status) continue;
     const statusType = String(st.StatusType ?? "").trim();
-    out.push({ awb, status, statusType, rto: isRtoStatus(status, statusType) });
+    out.push({ awb, status, statusType, rto: isRtoStatus(status, statusType), chargedWeightG: chargedWeightG(sh == null ? void 0 : sh.ChargedWeight) });
   }
   return out;
 }
@@ -4213,7 +4218,6 @@ const SHEET_HEADERS = [
   "Profit / Loss",
   "Unit Price",
   "Item No.",
-  "Freight (Delhivery)",
   "RTO Charges"
 ];
 const ITEM_NO_COL = "AE";
@@ -4272,7 +4276,6 @@ function rowToValues(r, index = 0, rtoMode2 = "sum") {
     profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: dc }) ?? "",
     itemCells[0],
     itemCells[1],
-    (hasTracking(r) ? r.freightForward : null) ?? "",
     (hasTracking(r) ? r.freightRto : null) ?? ""
   ];
 }
@@ -4293,7 +4296,7 @@ function parseServiceAccount(raw) {
     return null;
   }
 }
-const dataRange = (tab, from, to) => `'${tab.replace(/'/g, "''")}'!A${from}:AG${to}`;
+const dataRange = (tab, from, to) => `'${tab.replace(/'/g, "''")}'!A${from}:AF${to}`;
 const PROFIT_COLOR = { profit: "#C9EBC5", loss: "#F6C7C1" };
 const PROFIT_TEXT_COLOR = { profit: "#14602A", loss: "#9A2417" };
 const HEADER_ROW = 4;
@@ -4389,7 +4392,7 @@ function appsScriptCode(token) {
     "      var body = sh.getRange(5, 1, d.rows.length, cols);",
     "      body.setNumberFormat('@'); // keep phone numbers and text exactly as sent",
     "      sh.getRange(5, 7, d.rows.length, 2).setNumberFormat('General'); // Qty, Order Amount",
-    "      sh.getRange(5, 27, d.rows.length, 7).setNumberFormat('General'); // Delivery Charges, Landing Price, Profit / Loss, Unit Price, Item No., Freight, RTO Charges",
+    "      sh.getRange(5, 27, d.rows.length, 6).setNumberFormat('General'); // Delivery Charges, Landing Price, Profit / Loss, Unit Price, Item No., RTO Charges",
     "      body.setValues(d.rows);",
     "    }",
     "    addColours(sh, cols);",
@@ -4420,6 +4423,89 @@ function appsScriptCode(token) {
     "}",
     ""
   ].join("\n");
+}
+const cents = (n) => Math.round(n * 100);
+const skuKeyOf = (sku, name2) => {
+  const s = String(sku ?? "").trim();
+  return s || `~${String(name2 ?? "").trim()}`;
+};
+function parcelKey(r) {
+  const list2 = String(r.awb ?? r.trackingNos ?? r.trackingNo ?? "").split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean);
+  const distinct = [...new Set(list2)];
+  return distinct.length === 1 ? distinct[0] : null;
+}
+function parcelShare(total, ids, id2) {
+  if (total === null || !Number.isFinite(total)) return null;
+  if (ids.length <= 1 || !ids.includes(id2)) return total;
+  const t = cents(total);
+  const base = Math.floor(t / ids.length);
+  const extra = t - base * ids.length;
+  return (base + (ids.indexOf(id2) < extra ? 1 : 0)) / 100;
+}
+function autoLanding(itemsJson, prices) {
+  const items = parseItems(itemsJson).filter((i) => i.quantity > 0);
+  if (!items.length) return { value: null, missing: [] };
+  let total = 0;
+  const missing = [];
+  for (const i of items) {
+    const p = prices.get(skuKeyOf(i.sku, i.name));
+    if (p === void 0) missing.push(String(i.sku ?? "").trim() || i.name);
+    else total += p * i.quantity;
+  }
+  return { value: missing.length ? null : Math.round(total * 100) / 100, missing };
+}
+function pieceFromOrderTotal(itemsJson, typed, prices) {
+  const items = parseItems(itemsJson).filter((i) => i.quantity > 0);
+  if (!items.length || !Number.isFinite(typed) || typed < 0) return null;
+  const keys = [...new Set(items.map((i) => skuKeyOf(i.sku, i.name)))];
+  const pick2 = (key2, price) => {
+    const it = items.find((i) => skuKeyOf(i.sku, i.name) === key2);
+    return { skuKey: key2, sku: String(it.sku ?? "").trim() || null, name: it.name, price: Math.round(price * 1e4) / 1e4 };
+  };
+  if (keys.length === 1) return pick2(keys[0], typed / items.reduce((a, i) => a + i.quantity, 0));
+  const unknown = keys.filter((k) => !prices.has(k));
+  if (unknown.length !== 1) return null;
+  const known = items.filter((i) => prices.has(skuKeyOf(i.sku, i.name))).reduce((a, i) => a + prices.get(skuKeyOf(i.sku, i.name)) * i.quantity, 0);
+  const pieces = items.filter((i) => skuKeyOf(i.sku, i.name) === unknown[0]).reduce((a, i) => a + i.quantity, 0);
+  const left = typed - known;
+  return left < 0 || pieces <= 0 ? null : pick2(unknown[0], left / pieces);
+}
+function applyMoney(r, ctx) {
+  const key2 = parcelKey(r);
+  const ids = key2 && r.status !== "Cancelled" ? ctx.parcels.get(key2) ?? [] : [];
+  let landing = r.landingPrice;
+  let from = typeof landing === "number" ? "order" : "";
+  let missing = [];
+  if (typeof landing !== "number" && !r.isManual) {
+    const a = autoLanding(r.items, ctx.prices);
+    missing = a.missing;
+    if (a.value !== null) {
+      landing = a.value;
+      from = "sheet";
+    }
+  }
+  return { ...r, freightForward: parcelShare(r.freightForward, ids, r.id), freightRto: parcelShare(r.freightRto, ids, r.id), landingPrice: landing, landingFrom: from, landingMissing: missing };
+}
+function buildParcels(rows) {
+  const m = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const k = parcelKey(r);
+    if (!k || r.status === "Cancelled") continue;
+    (m.get(k) ?? m.set(k, []).get(k)).push(r.id);
+  }
+  for (const ids of m.values()) ids.sort();
+  return m;
+}
+async function loadMoneyCtx(shop) {
+  const [tracked, landing] = await Promise.all([
+    prisma.orderSheet.findMany({
+      where: { shop, isManual: false, status: { not: "Cancelled" }, OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
+      select: { id: true, status: true, awb: true, trackingNo: true, trackingNos: true },
+      take: 2e5
+    }),
+    prisma.landingPrice.findMany({ where: { shop, price: { not: null } }, select: { skuKey: true, price: true } })
+  ]);
+  return { parcels: buildParcels(tracked), prices: new Map(landing.map((l) => [l.skuKey, l.price])) };
 }
 const g$9 = globalThis;
 const tasks = g$9.__tasks ?? (g$9.__tasks = /* @__PURE__ */ new Map());
@@ -4538,7 +4624,7 @@ async function ensureTabs(token, id2) {
   if (!data) {
     const r = await api$2(token, `${id2}:batchUpdate`, {
       method: "POST",
-      body: { requests: [{ addSheet: { properties: { title: TAB, gridProperties: { columnCount: 33 } } } }] }
+      body: { requests: [{ addSheet: { properties: { title: TAB, gridProperties: { columnCount: SHEET_HEADERS.length } } } }] }
     });
     data = { ...r.replies[0].addSheet.properties, rules: 0 };
   }
@@ -4552,7 +4638,7 @@ async function format(token, id2, dataId, oldRules) {
     ["^Fulfilled", "#E4F2E1"],
     ["^(Unfulfilled|Partially|On hold|Scheduled)", "#FDEED6"]
   ];
-  const range = { sheetId: dataId, startRowIndex: FIRST_DATA_ROW - 1, startColumnIndex: 0, endColumnIndex: 33 };
+  const range = { sheetId: dataId, startRowIndex: FIRST_DATA_ROW - 1, startColumnIndex: 0, endColumnIndex: SHEET_HEADERS.length };
   const plRange = { sheetId: dataId, startRowIndex: FIRST_DATA_ROW - 1, startColumnIndex: 28, endColumnIndex: 29 };
   const plRule = (op, color, text2, index) => ({
     addConditionalFormatRule: {
@@ -4573,8 +4659,8 @@ async function format(token, id2, dataId, oldRules) {
         // drop rules from an older layout so colours never land on the wrong rows
         ...Array.from({ length: oldRules }, () => ({ deleteConditionalFormatRule: { sheetId: dataId, index: 0 } })),
         // the counter blocks moved (Fulfilled was added): forget the old merged cells and colours to the right of the all-time counters
-        { unmergeCells: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 3, startColumnIndex: 0, endColumnIndex: 33 } } },
-        { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 3, startColumnIndex: COUNTER_LABELS.length, endColumnIndex: 33 }, cell: { userEnteredFormat: {} }, fields: "userEnteredFormat" } },
+        { unmergeCells: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 3, startColumnIndex: 0, endColumnIndex: SHEET_HEADERS.length } } },
+        { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 3, startColumnIndex: COUNTER_LABELS.length, endColumnIndex: SHEET_HEADERS.length }, cell: { userEnteredFormat: {} }, fields: "userEnteredFormat" } },
         { updateSheetProperties: { properties: { sheetId: dataId, gridProperties: { frozenRowCount: HEADER_ROW, frozenColumnCount: 3 } }, fields: "gridProperties.frozenRowCount,gridProperties.frozenColumnCount" } },
         { repeatCell: { range: { sheetId: dataId, startRowIndex: 0, endRowIndex: 1, endColumnIndex: COUNTER_LABELS.length }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 10, foregroundColor: rgb("#66584C") } } }, fields: "userEnteredFormat.textFormat" } },
         { repeatCell: { range: { sheetId: dataId, startRowIndex: 1, endRowIndex: 2, endColumnIndex: COUNTER_LABELS.length }, cell: { userEnteredFormat: { textFormat: { bold: true, fontSize: 18, foregroundColor: rgb("#38291F") }, horizontalAlignment: "LEFT" } }, fields: "userEnteredFormat(textFormat,horizontalAlignment)" } },
@@ -4603,7 +4689,7 @@ async function format(token, id2, dataId, oldRules) {
             { repeatCell: { range: { sheetId: dataId, startRowIndex: 2, endRowIndex: 3, startColumnIndex: c, endColumnIndex: c + 1 }, cell: { userEnteredFormat: { backgroundColor: color, horizontalAlignment: "CENTER", textFormat: { bold: true, fontSize: 14, foregroundColor: rgb("#38291F") } } }, fields: "userEnteredFormat(backgroundColor,horizontalAlignment,textFormat)" } }
           ];
         }).flat(),
-        { autoResizeDimensions: { dimensions: { sheetId: dataId, dimension: "COLUMNS", startIndex: 0, endIndex: 33 } } }
+        { autoResizeDimensions: { dimensions: { sheetId: dataId, dimension: "COLUMNS", startIndex: 0, endIndex: SHEET_HEADERS.length } } }
       ]
     }
   });
@@ -4634,12 +4720,13 @@ async function pushOrders(shop) {
   try {
     if (cfg.mode === "script" && cfg.scriptUrl) {
       const all = await prisma.orderSheet.findMany({ where: { shop }, orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }] });
+      const ctx2 = await loadMoneyCtx(shop);
       updateTask(shop, "sheet", { label: `Sending ${all.length.toLocaleString()} orders to Google Sheet` });
       await callScript(cfg.scriptUrl, scriptToken(shop), {
         action: "write",
         tab: TAB,
         headers: [...SHEET_HEADERS],
-        rows: all.flatMap((r) => sheetRows(r, rtoMode$1())),
+        rows: all.flatMap((r) => sheetRows(applyMoney(r, ctx2), rtoMode$1())),
         // Scripts pasted before the Fulfilled counter existed read `weekly` (5 numbers); the new script reads `weeklyFull` (6 numbers).
         weekly: weeklyCounters(all).map((w) => [w.label, ...w.counts.filter((_, i) => i !== 2)]),
         weeklyFull: weeklyCounters(all).map((w) => [w.label, ...w.counts])
@@ -4653,7 +4740,8 @@ async function pushOrders(shop) {
     const token = await accessToken(cfg.saEmail, key2);
     const tabs = await ensureTabs(token, cfg.spreadsheetId);
     const rows = await prisma.orderSheet.findMany({ where: { shop }, orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }] });
-    const values = rows.flatMap((r) => sheetRows(r, rtoMode$1()));
+    const ctx = await loadMoneyCtx(shop);
+    const values = rows.flatMap((r) => sheetRows(applyMoney(r, ctx), rtoMode$1()));
     updateTask(shop, "sheet", { label: `Sending ${values.length.toLocaleString()} orders to Google Sheet` });
     const sid = cfg.spreadsheetId;
     const enc = encodeURIComponent;
@@ -5294,38 +5382,63 @@ async function fetchEstimate(cfg, req, doFetch = fetch) {
 async function weightOf(shopifyOrderId, shop, defaultG, run) {
   var _a2, _b;
   try {
-    const data = await run(shop, `query($id: ID!) { order(id: $id) { lineItems(first: 100) { nodes { quantity currentQuantity variant { inventoryItem { measurement { weight { value unit } } } } } } } }`, { id: `gid://shopify/Order/${shopifyOrderId}` });
+    const data = await run(shop, `query($id: ID!) { order(id: $id) { lineItems(first: 100) { nodes { name sku quantity currentQuantity variant { inventoryItem { measurement { weight { value unit } } } } } } } }`, { id: `gid://shopify/Order/${shopifyOrderId}` });
     const nodes = ((_b = (_a2 = data.order) == null ? void 0 : _a2.lineItems) == null ? void 0 : _b.nodes) ?? [];
+    const sheet = new Map((await prisma.landingPrice.findMany({ where: { shop, weightG: { gt: 0 } }, select: { skuKey: true, weightG: true } })).map((w) => [w.skuKey, w.weightG]));
     const items = nodes.map((n) => {
       var _a3, _b2, _c;
-      return { quantity: Number(n.currentQuantity ?? n.quantity ?? 0), weight: ((_c = (_b2 = (_a3 = n.variant) == null ? void 0 : _a3.inventoryItem) == null ? void 0 : _b2.measurement) == null ? void 0 : _c.weight) ?? null };
+      const shopify2 = ((_c = (_b2 = (_a3 = n.variant) == null ? void 0 : _a3.inventoryItem) == null ? void 0 : _b2.measurement) == null ? void 0 : _c.weight) ?? null;
+      const own = Number(shopify2 == null ? void 0 : shopify2.value) > 0;
+      const typed = sheet.get(skuKeyOf(n.sku, n.name));
+      return { quantity: Number(n.currentQuantity ?? n.quantity ?? 0), weight: own ? shopify2 : typed ? { value: typed, unit: "GRAMS" } : null };
     });
     const known = items.filter((i) => i.quantity > 0);
     if (!known.length) return { grams: defaultG, note: "default weight" };
-    const withWeight = known.some((i) => i.weight && Number(i.weight.value) > 0);
-    return { grams: orderWeightG(known, defaultG), note: withWeight ? "" : "default weight" };
+    const withWeight = known.every((i) => i.weight && Number(i.weight.value) > 0);
+    return { grams: orderWeightG(known, defaultG), note: withWeight ? "" : "default weight for some items" };
   } catch {
     return { grams: defaultG, note: "default weight" };
   }
 }
+async function parcelOf(row) {
+  const key2 = parcelKey(row);
+  if (!key2) return [row];
+  const mates = await prisma.orderSheet.findMany({
+    where: { shop: row.shop, isManual: false, status: { not: "Cancelled" }, OR: [{ trackingNo: key2 }, { awb: key2 }, { trackingNos: key2 }] }
+  });
+  const same = mates.filter((m) => parcelKey(m) === key2);
+  return same.some((m) => m.id === row.id) ? same : [row, ...same];
+}
 async function fetchFreightForRow(row, cfg, deps = {}) {
   const run = deps.run ?? gql;
-  const w = await weightOf(row.shopifyOrderId, row.shop, cfg.defaultWeightG, run);
-  const plan = freightPlan({ status: row.status, paymentType: row.paymentType, amount: row.amount, pinCode: row.pinCode }, w.grams);
+  const parcel = await parcelOf(row);
+  const ids = parcel.map((p) => p.id);
+  const weights = await Promise.all(parcel.map((p) => weightOf(p.shopifyOrderId, p.shop, cfg.defaultWeightG, run)));
+  const charged = Math.max(0, ...parcel.map((p) => p.courierWeightG ?? 0));
+  const grams = charged > 0 ? charged : Math.max(1, weights.reduce((a, w) => a + w.grams, 0));
+  const isRto = parcel.some((p) => p.status === "RTO");
+  const cod = parcel.some((p) => p.paymentType === "COD");
+  const plan = freightPlan(
+    { status: isRto ? "RTO" : row.status, paymentType: cod ? "COD" : row.paymentType, amount: parcel.reduce((a, p) => a + (p.amount ?? 0), 0), pinCode: row.pinCode },
+    grams
+  );
   const now = /* @__PURE__ */ new Date();
+  const save = (data2) => prisma.orderSheet.updateMany({ where: { id: { in: ids } }, data: data2 });
   if (!plan.forward) {
-    await prisma.orderSheet.update({ where: { id: row.id }, data: { freightAt: now, freightNote: `not fetched: ${plan.skip}` } });
+    await save({ freightAt: now, freightNote: `not fetched: ${plan.skip}` });
     return "skipped";
   }
   const refresh = !!row.freightAt && Date.now() - row.freightAt.getTime() >= REFRESH_AFTER_MS - 6e4 && row.freightForward !== null;
   const needForward = refresh || row.freightForward === null || plan.rto !== null && row.freightRto === null;
-  const data = { freightAt: now, freightWeightG: w.grams };
+  const data = { freightAt: now, freightWeightG: grams };
   const notes = [];
-  if (w.note) notes.push(w.note);
+  if (charged > 0) notes.push("charged weight");
+  else for (const w of weights) if (w.note && !notes.includes(w.note)) notes.push(w.note);
+  if (parcel.length > 1) notes.push(`${parcel.length} orders in one parcel`);
   if (needForward) {
     const f = await fetchEstimate(cfg, plan.forward, deps.fetchFn);
     if (!f.ok) {
-      await prisma.orderSheet.update({ where: { id: row.id }, data: { freightAt: now, freightNote: f.error } });
+      await save({ freightAt: now, freightNote: f.error });
       return "failed";
     }
     data.freightForward = f.amount;
@@ -5335,14 +5448,14 @@ async function fetchFreightForRow(row, cfg, deps = {}) {
   if (plan.rto && (refresh || row.freightRto === null)) {
     const r = await fetchEstimate(cfg, plan.rto, deps.fetchFn);
     if (!r.ok) {
-      await prisma.orderSheet.update({ where: { id: row.id }, data: { ...data, freightNote: `RTO charge: ${r.error}` } });
+      await save({ ...data, freightNote: `RTO charge: ${r.error}` });
       return "failed";
     }
     data.freightRto = r.amount;
     await (deps.sleep ?? sleepMs)(GAP_MS);
   }
   data.freightNote = notes.join(", ") || null;
-  await prisma.orderSheet.update({ where: { id: row.id }, data });
+  await save(data);
   return "updated";
 }
 const IS_DELHIVERY = { trackingCompany: { contains: "delhivery" } };
@@ -5383,7 +5496,11 @@ async function processFreightQueue(deps = {}) {
     await clearForeignFreight(deps.shop);
     const rows = await prisma.orderSheet.findMany({ where: { ...dueWhere(/* @__PURE__ */ new Date()), ...deps.shop ? { shop: deps.shop } : {} }, orderBy: { orderDate: "desc" }, take: BATCH });
     const shops = /* @__PURE__ */ new Set();
+    const doneParcels = /* @__PURE__ */ new Set();
     for (const r of rows) {
+      const key2 = parcelKey(r);
+      if (key2 && doneParcels.has(`${r.shop}:${key2}`)) continue;
+      if (key2) doneParcels.add(`${r.shop}:${key2}`);
       const res = await fetchFreightForRow(r, c.cfg, deps).catch(() => "failed");
       out[res]++;
       if (res === "updated") shops.add(r.shop);
@@ -5473,6 +5590,10 @@ async function processTrackingQueue(deps = {}) {
         continue;
       }
       const data = { courierStatus: s.status, courierCheckedAt: now };
+      if (s.chargedWeightG && s.chargedWeightG !== r.courierWeightG) {
+        data.courierWeightG = s.chargedWeightG;
+        if (r.freightForward !== null) data.freightAt = new Date(now.getTime() - REFRESH_AFTER_MS);
+      }
       if (s.rto) {
         Object.assign(data, { courierRto: true, status: "RTO", remarks: `RTO (${s.status})`, freightAt: null });
         out.rto++;
@@ -5517,7 +5638,7 @@ function startDelhiveryWorker() {
   }, TICK_MS);
   (_b = (_a2 = worker.timer).unref) == null ? void 0 : _b.call(_a2);
 }
-const PAGE$1 = 50;
+const PAGE$2 = 50;
 const OVERLAP_MS = 10 * 6e4;
 const INTERVAL_MS = 5 * 6e4;
 const g$4 = globalThis;
@@ -5555,7 +5676,7 @@ async function syncOrders(shop, opts = {}) {
         orders(first: $first, after: $after, sortKey: UPDATED_AT, query: $q) {
           nodes { ${ORDER_SHEET_FIELDS} } pageInfo { hasNextPage endCursor }
         } }`,
-      { first: PAGE$1, after, q }
+      { first: PAGE$2, after, q }
     );
     for (const node of ((_a2 = data.orders) == null ? void 0 : _a2.nodes) ?? []) {
       out.fetched++;
@@ -5827,7 +5948,7 @@ const links$5 = () => [{
   rel: "apple-touch-icon",
   href: "/apple-touch-icon.png"
 }];
-const loader$q = async ({
+const loader$r = async ({
   request
 }) => {
   const url = new URL(request.url);
@@ -5838,7 +5959,7 @@ const loader$q = async ({
     showForm: Boolean(login)
   };
 };
-const action$j = async ({
+const action$k = async ({
   request
 }) => {
   const errors = loginErrorMessage(await login(request));
@@ -6797,10 +6918,10 @@ const route = UNSAFE_withComponentProps(function App2() {
 });
 const route1 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$j,
+  action: action$k,
   default: route,
   links: links$5,
-  loader: loader$q,
+  loader: loader$r,
   meta
 }, Symbol.toStringTag, { value: "Module" }));
 function assetCount() {
@@ -6847,7 +6968,7 @@ async function schemaCheck() {
     };
   }
 }
-const loader$p = async ({
+const loader$q = async ({
   request
 }) => {
   const q = new URL(request.url).searchParams;
@@ -6883,23 +7004,23 @@ const loader$p = async ({
 };
 const route2 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  loader: loader$p
+  loader: loader$q
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$o = async ({
+const loader$p = async ({
   request
 }) => {
   await authenticate.admin(request);
   return null;
 };
-const headers$h = (headersArgs) => {
+const headers$i = (headersArgs) => {
   return boundary.headers(headersArgs);
 };
 const route3 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  headers: headers$h,
-  loader: loader$o
+  headers: headers$i,
+  loader: loader$p
 }, Symbol.toStringTag, { value: "Module" }));
-const action$i = async ({
+const action$j = async ({
   request
 }) => {
   const {
@@ -6924,9 +7045,9 @@ const action$i = async ({
 };
 const route4 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$i
+  action: action$j
 }, Symbol.toStringTag, { value: "Module" }));
-const action$h = async ({
+const action$i = async ({
   request
 }) => {
   const {
@@ -6946,7 +7067,7 @@ const action$h = async ({
 };
 const route5 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$h
+  action: action$i
 }, Symbol.toStringTag, { value: "Module" }));
 async function handleOrderWebhook(shop, topic, payload) {
   try {
@@ -6958,7 +7079,7 @@ async function handleOrderWebhook(shop, topic, payload) {
     await logEvent({ shop, source: "shopify", level: "error", event: "order_webhook_failed", detail: `${topic}: ${e.message}` });
   }
 }
-const action$g = async ({
+const action$h = async ({
   request
 }) => {
   const {
@@ -6972,6 +7093,23 @@ const action$g = async ({
   });
 };
 const route6 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+  __proto__: null,
+  action: action$h
+}, Symbol.toStringTag, { value: "Module" }));
+const action$g = async ({
+  request
+}) => {
+  const {
+    shop,
+    topic,
+    payload
+  } = await authenticate.webhook(request);
+  await handleOrderWebhook(shop, topic, payload);
+  return new Response(null, {
+    status: 200
+  });
+};
+const route7 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action: action$g
 }, Symbol.toStringTag, { value: "Module" }));
@@ -6988,28 +7126,11 @@ const action$f = async ({
     status: 200
   });
 };
-const route7 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route8 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action: action$f
 }, Symbol.toStringTag, { value: "Module" }));
 const action$e = async ({
-  request
-}) => {
-  const {
-    shop,
-    topic,
-    payload
-  } = await authenticate.webhook(request);
-  await handleOrderWebhook(shop, topic, payload);
-  return new Response(null, {
-    status: 200
-  });
-};
-const route8 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
-  __proto__: null,
-  action: action$e
-}, Symbol.toStringTag, { value: "Module" }));
-const action$d = async ({
   request
 }) => {
   const {
@@ -7023,9 +7144,9 @@ const action$d = async ({
 };
 const route9 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$d
+  action: action$e
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$n = async ({
+const loader$o = async ({
   request,
   params
 }) => {
@@ -7058,7 +7179,7 @@ const loader$n = async ({
 };
 const route10 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  loader: loader$n
+  loader: loader$o
 }, Symbol.toStringTag, { value: "Module" }));
 const BUILT_IN = ["wery.in"];
 function allowedWidgetHosts(env = process.env) {
@@ -7155,7 +7276,7 @@ const ipOf = (request) => {
   var _a2, _b;
   return ((_b = (_a2 = request.headers.get("x-forwarded-for")) == null ? void 0 : _a2.split(",")[0]) == null ? void 0 : _b.trim()) ?? "unknown";
 };
-const loader$m = async ({
+const loader$n = async ({
   request
 }) => {
   const url = new URL(request.url);
@@ -7176,7 +7297,7 @@ const loader$m = async ({
     ...res
   });
 };
-const action$c = async ({
+const action$d = async ({
   request
 }) => {
   if (request.method === "OPTIONS") {
@@ -7226,8 +7347,8 @@ const action$c = async ({
 };
 const route11 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$c,
-  loader: loader$m
+  action: action$d,
+  loader: loader$n
 }, Symbol.toStringTag, { value: "Module" }));
 const DEFAULT_OPTIONS = {
   // Off by default: the AI cut-out is optional and needs a lot of memory. The person switches it on when they want it.
@@ -8004,7 +8125,7 @@ const MIME = {
   webp: "image/webp"
 };
 const disposition = (name2) => `attachment; filename="${name2.replace(/[^\w.\- ]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name2)}`;
-const loader$l = async ({
+const loader$m = async ({
   request,
   params
 }) => {
@@ -8118,7 +8239,7 @@ const loader$l = async ({
     status: 404
   });
 };
-const action$b = async ({
+const action$c = async ({
   request,
   params
 }) => {
@@ -8240,10 +8361,10 @@ const action$b = async ({
 };
 const route12 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$b,
-  loader: loader$l
+  action: action$c,
+  loader: loader$m
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$k = async ({
+const loader$l = async ({
   request,
   params
 }) => {
@@ -8281,7 +8402,7 @@ const loader$k = async ({
 };
 const route13 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  loader: loader$k
+  loader: loader$l
 }, Symbol.toStringTag, { value: "Module" }));
 const json$1 = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -8297,7 +8418,7 @@ function keyOk(request) {
   const want = Buffer.from(expected2);
   return given.length === want.length && timingSafeEqual(given, want);
 }
-const loader$j = async ({
+const loader$k = async ({
   request
 }) => {
   if (!keyOk(request)) return json$1({
@@ -8313,7 +8434,7 @@ const loader$j = async ({
     number: s.number
   });
 };
-const action$a = async ({
+const action$b = async ({
   request
 }) => {
   var _a2, _b;
@@ -8375,8 +8496,8 @@ const action$a = async ({
 };
 const route14 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$a,
-  loader: loader$j
+  action: action$b,
+  loader: loader$k
 }, Symbol.toStringTag, { value: "Module" }));
 const BOM = String.fromCharCode(65279);
 const COLUMNS = [
@@ -9028,7 +9149,7 @@ const json = (body, status = 200) => Response.json(body, {
     "Cache-Control": "no-store"
   }
 });
-const loader$i = async ({
+const loader$j = async ({
   request,
   params
 }) => {
@@ -9055,7 +9176,7 @@ const loader$i = async ({
   });
 };
 const id = (v) => typeof v === "string" && /^[\w-]{8,64}$/.test(v) ? v : null;
-const action$9 = async ({
+const action$a = async ({
   request,
   params
 }) => {
@@ -9211,8 +9332,8 @@ const action$9 = async ({
 };
 const route15 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$9,
-  loader: loader$i
+  action: action$a,
+  loader: loader$j
 }, Symbol.toStringTag, { value: "Module" }));
 function verifyMetaSignature(rawBody, header, appSecret) {
   if (!header || !appSecret || !header.startsWith("sha256=")) return false;
@@ -9225,7 +9346,7 @@ function verifyMetaSignature(rawBody, header, appSecret) {
   }
   return given.length === expected2.length && timingSafeEqual(given, expected2);
 }
-const loader$h = async ({
+const loader$i = async ({
   request
 }) => {
   const url = new URL(request.url);
@@ -9239,7 +9360,7 @@ const loader$h = async ({
     status: 403
   });
 };
-const action$8 = async ({
+const action$9 = async ({
   request
 }) => {
   var _a2, _b;
@@ -9296,8 +9417,8 @@ const action$8 = async ({
 };
 const route16 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$8,
-  loader: loader$h
+  action: action$9,
+  loader: loader$i
 }, Symbol.toStringTag, { value: "Module" }));
 const waitingName = (c) => c.customerName || (c.channel === "web" ? `Website visitor ${c.phone.replace(/^web:/, "").slice(0, 4).toUpperCase()}` : c.phone);
 async function getWaiting(shop, take = 5) {
@@ -9315,7 +9436,7 @@ async function getWaiting(shop, take = 5) {
     at: (c.lastInboundAt ?? c.lastMessageAt).toISOString()
   }));
 }
-const orderlyStyles = "/assets/orderly-BrMy1emn.css";
+const orderlyStyles = "/assets/orderly-B1_pBpyw.css";
 const dashboardStyles = "/assets/dashboard-j6vCbuOj.css";
 function waitedFor(iso2, now = Date.now()) {
   const s = Math.max(0, Math.round((now - new Date(iso2).getTime()) / 1e3));
@@ -9428,6 +9549,7 @@ function groups(d) {
         { to: "/app/conversations", label: "Live Inbox", icon: MessagesSquare, badge: d.handoffs },
         { to: "/app/enquiries", label: "Product Enquiries", icon: PackageSearch },
         { to: "/app/order-sheet", label: "Order Update", icon: ClipboardList },
+        { to: "/app/landing-sheet", label: "Landing Sheet", icon: Tags },
         { to: "/app/billing-data", label: "Billing Data", icon: FileSpreadsheet },
         { to: "/app/image-editor", label: "Image Editor", icon: WandSparkles, also: "/app/image-" },
         { to: "/app/seo", label: "SEO", icon: SearchCheck },
@@ -9450,6 +9572,7 @@ const CRUMBS = {
   "billing-data": "Billing Data",
   enquiries: "Product Enquiries",
   "order-sheet": "Order Update",
+  "landing-sheet": "Landing Sheet",
   "image-editor": "Image Editor",
   "image-products": "Image Editor",
   "image-bulk": "Image Editor",
@@ -9573,7 +9696,7 @@ const links$4 = () => [{
   rel: "stylesheet",
   href: dashboardStyles
 }];
-const loader$g = async ({
+const loader$h = async ({
   request
 }) => {
   const {
@@ -9628,16 +9751,16 @@ const app = UNSAFE_withComponentProps(function App3() {
 const ErrorBoundary = UNSAFE_withErrorBoundaryProps(function ErrorBoundary2() {
   return boundary.error(useRouteError());
 });
-const headers$g = (headersArgs) => {
+const headers$h = (headersArgs) => {
   return boundary.headers(headersArgs);
 };
 const route17 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   ErrorBoundary,
   default: app,
-  headers: headers$g,
+  headers: headers$h,
   links: links$4,
-  loader: loader$g
+  loader: loader$h
 }, Symbol.toStringTag, { value: "Module" }));
 const DAY = 864e5;
 const pad = (n) => String(n).padStart(2, "0");
@@ -10057,7 +10180,7 @@ function Donut({ segments, centerLabel }) {
   ] });
 }
 const withTimeout = (p, ms, fallback) => Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
-const loader$f = async ({
+const loader$g = async ({
   request
 }) => {
   const {
@@ -11234,12 +11357,12 @@ const app__index = UNSAFE_withComponentProps(function Dashboard() {
     })]
   });
 });
-const headers$f = (headersArgs) => boundary.headers(headersArgs);
+const headers$g = (headersArgs) => boundary.headers(headersArgs);
 const route18 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app__index,
-  headers: headers$f,
-  loader: loader$f
+  headers: headers$g,
+  loader: loader$g
 }, Symbol.toStringTag, { value: "Module" }));
 const BILLING_FIELDS = `
   id name createdAt cancelledAt email phone note tags
@@ -11431,7 +11554,7 @@ async function fetchBillingOrders(shop, text2, run = gql) {
   }
   return { rows, found, missing, invalid, skipped };
 }
-const action$7 = async ({
+const action$8 = async ({
   request
 }) => {
   const {
@@ -11622,12 +11745,12 @@ const app_billingData = UNSAFE_withComponentProps(function BillingData() {
     })]
   });
 });
-const headers$e = (headersArgs) => boundary.headers(headersArgs);
+const headers$f = (headersArgs) => boundary.headers(headersArgs);
 const route19 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$7,
+  action: action$8,
   default: app_billingData,
-  headers: headers$e
+  headers: headers$f
 }, Symbol.toStringTag, { value: "Module" }));
 function phoneNeedle(q) {
   const digits2 = String(q ?? "").replace(/\D/g, "");
@@ -11719,7 +11842,7 @@ function EmojiPicker({ onPick }) {
     ] })
   ] });
 }
-const loader$e = async ({
+const loader$f = async ({
   request
 }) => {
   const {
@@ -11838,7 +11961,7 @@ const loader$e = async ({
     }
   };
 };
-const action$6 = async ({
+const action$7 = async ({
   request
 }) => {
   const {
@@ -12571,16 +12694,16 @@ const app_conversations = UNSAFE_withComponentProps(function Conversations() {
     })
   });
 });
-const headers$d = (headersArgs) => boundary.headers(headersArgs);
+const headers$e = (headersArgs) => boundary.headers(headersArgs);
 const route20 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$6,
+  action: action$7,
   default: app_conversations,
-  headers: headers$d,
-  loader: loader$e
+  headers: headers$e,
+  loader: loader$f
 }, Symbol.toStringTag, { value: "Module" }));
 const PAGE_SIZE$1 = 50;
-const loader$d = async ({
+const loader$e = async ({
   request
 }) => {
   const {
@@ -12881,12 +13004,12 @@ const app_enquiries = UNSAFE_withComponentProps(function Enquiries() {
     })]
   });
 });
-const headers$c = (headersArgs) => boundary.headers(headersArgs);
+const headers$d = (headersArgs) => boundary.headers(headersArgs);
 const route21 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_enquiries,
-  headers: headers$c,
-  loader: loader$d
+  headers: headers$d,
+  loader: loader$e
 }, Symbol.toStringTag, { value: "Module" }));
 const EXT = { jpg: "jpg", jpeg: "jpg", png: "png", webp: "webp" };
 const junk = (path2) => path2.split("/").some((p) => p.startsWith(".") || p === "__MACOSX" || p.toLowerCase() === "thumbs.db" || p.toLowerCase() === "desktop.ini");
@@ -13001,7 +13124,7 @@ const links$3 = () => [{
   rel: "stylesheet",
   href: productStyles
 }];
-const loader$c = async ({
+const loader$d = async ({
   request
 }) => {
   const {
@@ -13440,13 +13563,13 @@ The old images are removed from those products and cannot be restored from this 
     })]
   });
 });
-const headers$b = (headersArgs) => boundary.headers(headersArgs);
+const headers$c = (headersArgs) => boundary.headers(headersArgs);
 const route22 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_imageBulk,
-  headers: headers$b,
+  headers: headers$c,
   links: links$3,
-  loader: loader$c
+  loader: loader$d
 }, Symbol.toStringTag, { value: "Module" }));
 async function loadImageEditor(shop, url, kind = "upload") {
   var _a2, _b, _c, _d;
@@ -13705,7 +13828,7 @@ const links$2 = () => [{
   rel: "stylesheet",
   href: styles$1
 }];
-const loader$b = async ({
+const loader$c = async ({
   request
 }) => {
   const {
@@ -14191,13 +14314,13 @@ const app_imageEditor = UNSAFE_withComponentProps(function ImageEditor() {
     })]
   });
 });
-const headers$a = (headersArgs) => boundary.headers(headersArgs);
+const headers$b = (headersArgs) => boundary.headers(headersArgs);
 const route23 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_imageEditor,
-  headers: headers$a,
+  headers: headers$b,
   links: links$2,
-  loader: loader$b
+  loader: loader$c
 }, Symbol.toStringTag, { value: "Module" }));
 const links$1 = () => [{
   rel: "stylesheet",
@@ -14206,7 +14329,7 @@ const links$1 = () => [{
   rel: "stylesheet",
   href: productStyles
 }];
-const loader$a = async ({
+const loader$b = async ({
   request
 }) => {
   const {
@@ -14806,15 +14929,15 @@ The original of each image is saved first, so you can restore it with one click.
     })]
   });
 });
-const headers$9 = (headersArgs) => boundary.headers(headersArgs);
+const headers$a = (headersArgs) => boundary.headers(headersArgs);
 const route24 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_imageProducts,
-  headers: headers$9,
+  headers: headers$a,
   links: links$1,
-  loader: loader$a
+  loader: loader$b
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$9 = async ({
+const loader$a = async ({
   request
 }) => {
   const {
@@ -14836,7 +14959,7 @@ const loader$9 = async ({
     // IMS portal: address, whether a key is saved (never the key), and what was sent / is waiting / failed
   };
 };
-const action$5 = async ({
+const action$6 = async ({
   request
 }) => {
   const {
@@ -15281,15 +15404,15 @@ const app_integrations = UNSAFE_withComponentProps(function Integrations() {
     })]
   });
 });
-const headers$8 = (headersArgs) => boundary.headers(headersArgs);
+const headers$9 = (headersArgs) => boundary.headers(headersArgs);
 const route25 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$5,
+  action: action$6,
   default: app_integrations,
-  headers: headers$8,
-  loader: loader$9
+  headers: headers$9,
+  loader: loader$a
 }, Symbol.toStringTag, { value: "Module" }));
-const loader$8 = async ({
+const loader$9 = async ({
   request
 }) => {
   await authenticate.admin(request);
@@ -15320,7 +15443,7 @@ const loader$8 = async ({
     }))
   };
 };
-const action$4 = async ({
+const action$5 = async ({
   request
 }) => {
   const {
@@ -15442,49 +15565,153 @@ const app_logs = UNSAFE_withComponentProps(function Logs() {
     })]
   });
 });
-const headers$7 = (headersArgs) => boundary.headers(headersArgs);
+const headers$8 = (headersArgs) => boundary.headers(headersArgs);
 const route26 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$4,
+  action: action$5,
   default: app_logs,
-  headers: headers$7,
-  loader: loader$8
+  headers: headers$8,
+  loader: loader$9
 }, Symbol.toStringTag, { value: "Module" }));
 const PAGE_SIZE = 50;
 const rtoMode = () => (process.env.DELHIVERY_RTO_MODE ?? "sum").trim().toLowerCase() === "replace" ? "replace" : "sum";
 const charge = (r) => deliveryCharge(hasTracking(r) ? r : { ...r, freightForward: null, freightRto: null }, rtoMode());
-async function deliverySummary(where) {
+async function deliverySummary(where, ctx) {
   const rows = await prisma.orderSheet.findMany({
     where: { ...where, isManual: false },
-    select: { status: true, deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, trackingNo: true, trackingNos: true, awb: true },
+    select: {
+      id: true,
+      status: true,
+      amount: true,
+      qty: true,
+      items: true,
+      landingPrice: true,
+      isManual: true,
+      deliveryCharges: true,
+      shippingCharge: true,
+      freightForward: true,
+      freightRto: true,
+      trackingNo: true,
+      trackingNos: true,
+      awb: true
+    },
     take: 5e4
   });
   const mode = rtoMode();
-  const out = { total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, rtoOrders: 0 };
-  for (const r of rows) {
-    if (r.status === "Cancelled" || !(r.trackingNo || r.awb)) continue;
-    out.orders++;
+  const out = {
+    total: 0,
+    forward: 0,
+    rto: 0,
+    typed: 0,
+    shopify: 0,
+    orders: 0,
+    withCharge: 0,
+    missing: 0,
+    rtoOrders: 0,
+    rtoItems: 0,
+    rtoValue: 0,
+    rtoCost: 0,
+    rtoCostOrders: 0,
+    rtoNoCharge: 0,
+    pnlOrders: 0,
+    pnlSkipped: 0,
+    pnlNoLanding: 0,
+    pnlNoFreight: 0,
+    orderValue: 0,
+    landing: 0,
+    freight: 0,
+    profit: 0
+  };
+  for (const raw of rows) {
+    if (raw.status === "Cancelled") continue;
+    const r = applyMoney(raw, ctx);
     const c = charge(r);
-    if (c.value === null) {
-      out.missing++;
-      continue;
-    }
-    out.withCharge++;
-    out.total += c.value;
-    if (c.source === "manual") out.typed += c.value;
-    else if (c.source === "shopify") out.shopify += c.value;
-    else if (r.status === "RTO") {
+    const tracked = hasTracking(r);
+    if (r.status === "RTO") {
       out.rtoOrders++;
-      const rto = r.freightRto ?? 0;
-      out.rto += mode === "replace" ? c.value : rto;
-      out.forward += mode === "replace" ? 0 : c.value - rto;
-    } else out.forward += c.value;
+      out.rtoItems += parseItems(r.items).reduce((a, i) => a + i.quantity, 0) || r.qty || 0;
+      out.rtoValue += r.amount ?? 0;
+      if (c.value === null) out.rtoNoCharge++;
+      else {
+        out.rtoCost += c.value;
+        out.rtoCostOrders++;
+      }
+    }
+    if (tracked) {
+      out.orders++;
+      if (c.value === null) out.missing++;
+      else {
+        out.withCharge++;
+        out.total += c.value;
+        if (c.source === "manual") out.typed += c.value;
+        else if (c.source === "shopify") out.shopify += c.value;
+        else if (r.status === "RTO") {
+          const rto = r.freightRto ?? 0;
+          out.rto += mode === "replace" ? c.value : rto;
+          out.forward += mode === "replace" ? 0 : c.value - rto;
+        } else out.forward += c.value;
+      }
+    }
+    if (r.status === "Delivered" || r.status === "Fulfilled" || r.status === "RTO") {
+      const p = profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: c.value });
+      if (p === null) {
+        out.pnlSkipped++;
+        if (c.value === null) out.pnlNoFreight++;
+        else out.pnlNoLanding++;
+      } else {
+        out.pnlOrders++;
+        out.profit += p;
+        out.freight += c.value ?? 0;
+        if (r.status !== "RTO") {
+          out.orderValue += r.amount ?? 0;
+          out.landing += r.landingPrice ?? 0;
+        }
+      }
+    }
   }
   const r2 = (n) => Math.round(n * 100) / 100;
-  return { ...out, total: r2(out.total), forward: r2(out.forward), rto: r2(out.rto), typed: r2(out.typed), shopify: r2(out.shopify), average: out.withCharge ? r2(out.total / out.withCharge) : 0 };
+  return {
+    ...out,
+    total: r2(out.total),
+    forward: r2(out.forward),
+    rto: r2(out.rto),
+    typed: r2(out.typed),
+    shopify: r2(out.shopify),
+    average: out.withCharge ? r2(out.total / out.withCharge) : 0,
+    rtoValue: r2(out.rtoValue),
+    rtoCost: r2(out.rtoCost),
+    orderValue: r2(out.orderValue),
+    landing: r2(out.landing),
+    freight: r2(out.freight),
+    profit: r2(out.profit)
+  };
 }
 const EXPORT_MAX = 2e4;
-const NO_DELIVERY = { total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, rtoOrders: 0, average: 0 };
+const NO_DELIVERY = {
+  total: 0,
+  forward: 0,
+  rto: 0,
+  typed: 0,
+  shopify: 0,
+  orders: 0,
+  withCharge: 0,
+  missing: 0,
+  average: 0,
+  rtoOrders: 0,
+  rtoItems: 0,
+  rtoValue: 0,
+  rtoCost: 0,
+  rtoCostOrders: 0,
+  rtoNoCharge: 0,
+  pnlOrders: 0,
+  pnlSkipped: 0,
+  pnlNoLanding: 0,
+  pnlNoFreight: 0,
+  orderValue: 0,
+  landing: 0,
+  freight: 0,
+  profit: 0
+};
 function parseSheetUrl(shop, url) {
   const q = (url.searchParams.get("q") ?? "").trim().slice(0, 60);
   const status = SHEET_STATUSES.includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "";
@@ -15506,21 +15733,26 @@ async function exportOrderSheet(shop, url, scope) {
   const { where, page } = parseSheetUrl(shop, url);
   const total = await prisma.orderSheet.count({ where });
   const rows = await prisma.orderSheet.findMany({ where, orderBy, take: scope === "page" ? PAGE_SIZE : EXPORT_MAX, skip: scope === "page" ? (page - 1) * PAGE_SIZE : 0 });
-  return { total, truncated: scope === "all" && total > EXPORT_MAX, rows: rows.map(toSheetRow) };
+  const ctx = await loadMoneyCtx(shop);
+  return { total, truncated: scope === "all" && total > EXPORT_MAX, rows: rows.map((r) => toSheetRow(r, ctx)) };
 }
 async function loadOrderSheet(shop, url) {
   const { q, status, page, kind, from, to, tab, base, where } = parseSheetUrl(shop, url);
-  const [rows, listed, counts, sync, everything, gs, windowOrders, delivery] = await Promise.all([
+  const ctx = await loadMoneyCtx(shop);
+  const [rows, listed, counts, sync, everything, gs, windowOrders, delivery, handAdded, shopifyTotal] = await Promise.all([
     // the table rows are only needed on the Sheet tab
     tab === "sheet" ? prisma.orderSheet.findMany({ where, orderBy, take: PAGE_SIZE, skip: (page - 1) * PAGE_SIZE }) : Promise.resolve([]),
     prisma.orderSheet.count({ where }),
-    statusCounts(base),
+    statusCounts({ ...base, isManual: false }),
+    // the counters are Shopify orders; rows added by hand are not orders
     prisma.orderSyncState.findUnique({ where: { shop } }),
     prisma.orderSheet.count({ where: { shop } }),
     prisma.googleSheetConfig.findUnique({ where: { shop } }),
     // the counters by period and the Delivery Charges card are only on the Overview tab
-    tab === "overview" ? prisma.orderSheet.findMany({ where: { shop, orderDate: { gte: earliestStart(kind) } }, select: { orderDate: true, status: true }, take: 1e5 }) : Promise.resolve([]),
-    tab === "overview" ? deliverySummary(where) : Promise.resolve(NO_DELIVERY)
+    tab === "overview" ? prisma.orderSheet.findMany({ where: { shop, isManual: false, orderDate: { gte: earliestStart(kind) } }, select: { orderDate: true, status: true }, take: 1e5 }) : Promise.resolve([]),
+    tab === "overview" ? deliverySummary(where, ctx) : Promise.resolve(NO_DELIVERY),
+    prisma.orderSheet.count({ where: { ...base, isManual: true } }),
+    tab === "overview" ? shopifyOrderTotal(shop) : Promise.resolve(null)
   ]);
   return {
     tab,
@@ -15548,6 +15780,9 @@ async function loadOrderSheet(shop, url) {
     counts,
     everything,
     delivery,
+    handAdded,
+    shopifyTotal,
+    shopifyRows: tab === "overview" ? await prisma.orderSheet.count({ where: { shop, isManual: false } }) : 0,
     gsheet: gs && {
       mode: gs.mode,
       id: gs.spreadsheetId,
@@ -15560,11 +15795,33 @@ async function loadOrderSheet(shop, url) {
       lastError: gs.lastError
     },
     sync: sync && { lastSyncAt: iso(sync.lastSyncAt), lastFullSyncAt: iso(sync.lastFullSyncAt), lastError: sync.lastError, lastCount: sync.lastCount },
-    rows: rows.map(toSheetRow)
+    rows: rows.map((r) => toSheetRow(r, ctx))
   };
 }
+const totalCache = /* @__PURE__ */ new Map();
+async function shopifyOrderTotal(shop) {
+  var _a2;
+  const hit = totalCache.get(shop);
+  if (hit && Date.now() - hit.at < 10 * 6e4) return hit.n;
+  let n = null;
+  try {
+    const { gql: gql2 } = await Promise.resolve().then(() => shopifyData_server);
+    const data = await Promise.race([
+      gql2(shop, "query { ordersCount(limit: null) { count } }", {}),
+      new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 4e3))
+    ]);
+    const c = Number((_a2 = data == null ? void 0 : data.ordersCount) == null ? void 0 : _a2.count);
+    n = Number.isFinite(c) ? c : null;
+  } catch {
+    n = null;
+  }
+  totalCache.set(shop, { at: Date.now(), n });
+  return n;
+}
 const iso = (d) => d ? d.toISOString() : null;
-function toSheetRow(r) {
+function toSheetRow(row, ctx) {
+  const r = applyMoney(row, ctx);
+  const dc = charge(r);
   return {
     id: r.id,
     isManual: r.isManual,
@@ -15599,14 +15856,15 @@ function toSheetRow(r) {
       dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify),
       awb: r.awb ?? r.trackingNos ?? r.trackingNo,
       // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
-      deliveryCharges: charge(r).value,
-      deliverySource: charge(r).source,
-      freightForward: hasTracking(r) ? r.freightForward : null,
+      deliveryCharges: dc.value,
+      deliverySource: dc.source,
       freightRto: hasTracking(r) ? r.freightRto : null,
       freightNote: hasTracking(r) ? r.freightNote : null,
       landingPrice: r.landingPrice,
+      landingFrom: r.landingFrom,
+      landingMissing: r.landingMissing.join(", "),
       // filled in by the app: amount - landing price - delivery charges (RTO: minus the delivery charges only; see lib/profit.ts)
-      profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: charge(r).value })
+      profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: dc.value })
     }
   };
 }
@@ -15782,12 +16040,6 @@ const COLS = [{
   src: "manual",
   w: 150
 }, {
-  key: "freightForward",
-  label: "Freight (Delhivery)",
-  kind: "readonly",
-  src: "shopify",
-  w: 120
-}, {
   key: "freightRto",
   label: "RTO Charges",
   kind: "readonly",
@@ -15822,7 +16074,7 @@ const DC_TITLE = {
   shopify: "No Delhivery charge yet: this is the shipping line the customer paid in Shopify. Type a number or fetch Delhivery charges."
 };
 const NUM_FIELDS = /* @__PURE__ */ new Set(["amount", "deliveryCharges", "landingPrice", "qty"]);
-const loader$7 = async ({
+const loader$8 = async ({
   request
 }) => {
   const {
@@ -15840,7 +16092,7 @@ const loader$7 = async ({
     tasks: [getTask(session.shop, "sync"), getTask(session.shop, "sheet")].filter((t) => t !== null)
   };
 };
-const action$3 = async ({
+const action$4 = async ({
   request
 }) => {
   const {
@@ -16086,6 +16338,55 @@ const action$3 = async ({
       value = field === "qty" ? Math.round(n) : n;
     }
     if (field === "qty" && value === null) value = 0;
+    if (field === "landingPrice" && !row.isManual && typeof value === "number") {
+      const prices = new Map((await prisma.landingPrice.findMany({
+        where: {
+          shop,
+          price: {
+            not: null
+          }
+        },
+        select: {
+          skuKey: true,
+          price: true
+        }
+      })).map((l) => [l.skuKey, l.price]));
+      const piece = pieceFromOrderTotal(row.items, value, prices);
+      if (piece && !prices.has(piece.skuKey)) {
+        await prisma.landingPrice.upsert({
+          where: {
+            shop_skuKey: {
+              shop,
+              skuKey: piece.skuKey
+            }
+          },
+          create: {
+            shop,
+            skuKey: piece.skuKey,
+            sku: piece.sku,
+            productName: piece.name,
+            price: piece.price
+          },
+          update: {
+            price: piece.price,
+            productName: piece.name
+          }
+        });
+        await prisma.orderSheet.update({
+          where: {
+            id: id2
+          },
+          data: {
+            landingPrice: null
+          }
+        });
+        scheduleSheetPush(shop);
+        return {
+          ok: true,
+          message: `Saved in the Landing Sheet: ${piece.sku ?? piece.name} = ₹${piece.price} per piece. Every order of it follows.`
+        };
+      }
+    }
     await prisma.orderSheet.update({
       where: {
         id: id2
@@ -16137,7 +16438,7 @@ function Cell({
     });
   };
   if (!editable) {
-    const text2 = col.kind === "date" ? day(raw) : col.key === "amount" || col.key === "unitPrice" || col.key === "freightForward" || col.key === "freightRto" ? money(raw) : col.key === "profitLoss" ? signed(raw) : String(raw ?? "");
+    const text2 = col.kind === "date" ? day(raw) : col.key === "amount" || col.key === "unitPrice" || col.key === "freightRto" ? money(raw) : col.key === "profitLoss" ? signed(raw) : String(raw ?? "");
     return /* @__PURE__ */ jsx("span", {
       className: "os-ro",
       title: text2,
@@ -16292,6 +16593,7 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
   const yesterday = istDay(new Date(now - 864e5));
   const weekAgo = istDay(new Date(now - 6 * 864e5));
   const monthStart = `${today.slice(0, 8)}01`;
+  const inr = (n) => `${n < 0 ? "−" : ""}₹${Math.abs(n).toLocaleString("en-IN")}`;
   const cards = [["Total Orders", d.counts.total, ""], ["Delivered", d.counts.Delivered, "Delivered"], ["Fulfilled", d.counts.Fulfilled, "Fulfilled"], ["Unfulfilled", d.counts.Unfulfilled, "Unfulfilled"], ["Cancelled", d.counts.Cancelled, "Cancelled"], ["RTO (Returns)", d.counts.RTO, "RTO"]];
   return /* @__PURE__ */ jsxs(Page, {
     title: "Order Update",
@@ -16653,8 +16955,139 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
           children: ["Counts are for orders matching “", d.q, "”."]
         }) : /* @__PURE__ */ jsxs(Fragment, {
           children: ["Counts cover all ", d.counts.total.toLocaleString(), " synced orders."]
-        }), " ", "Each order is in one status only. Delivered never includes RTO or Cancelled orders; RTO is set only after Delhivery's tracking (by the tracking id) confirms the parcel came back, and Cancelled holds only cancelled orders (Fulfilled = sent, not yet delivered).", ((_c = d.sync) == null ? void 0 : _c.lastSyncAt) && /* @__PURE__ */ jsxs(Fragment, {
+        }), " ", d.shopifyTotal !== null && d.shopifyTotal !== d.shopifyRows && !d.from && !d.to && !d.q ? /* @__PURE__ */ jsxs("b", {
+          style: {
+            color: "#b8541a"
+          },
+          children: ["Shopify has ", d.shopifyTotal.toLocaleString(), " orders but this sheet has ", d.shopifyRows.toLocaleString(), ". ", d.shopifyTotal > d.shopifyRows ? "Shopify only gives an app the last 60 days of orders unless its read_all_orders permission is granted to the app; or a sync is still running." : "Some orders were deleted in Shopify.", " "]
+        }) : null, "These counters are Shopify orders only", d.handAdded ? ` (${d.handAdded.toLocaleString()} row${d.handAdded === 1 ? "" : "s"} added by hand ${d.handAdded === 1 ? "is" : "are"} not counted)` : "", ". Each order is in one status only. Delivered never includes RTO or Cancelled orders; RTO is set only after Delhivery's tracking (by the tracking id) confirms the parcel came back, and Cancelled holds only cancelled orders (Fulfilled = sent, not yet delivered).", ((_c = d.sync) == null ? void 0 : _c.lastSyncAt) && /* @__PURE__ */ jsxs(Fragment, {
           children: [" Last sync ", when(d.sync.lastSyncAt), "."]
+        })]
+      }), /* @__PURE__ */ jsxs(Card, {
+        title: "Profit / Loss",
+        action: /* @__PURE__ */ jsx(Link, {
+          to: "/app/landing-sheet",
+          children: "Landing Sheet →"
+        }),
+        children: [/* @__PURE__ */ jsxs("div", {
+          className: "d-kpis os-dc",
+          children: [/* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "Order value"
+            }), /* @__PURE__ */ jsx("div", {
+              className: "d-kpi-value",
+              children: inr(d.delivery.orderValue)
+            })]
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "− Landing price"
+            }), /* @__PURE__ */ jsx("div", {
+              className: "d-kpi-value",
+              children: inr(d.delivery.landing)
+            })]
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "− Freight charges"
+            }), /* @__PURE__ */ jsx("div", {
+              className: "d-kpi-value",
+              children: inr(d.delivery.freight)
+            })]
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "Total P/L"
+            }), /* @__PURE__ */ jsx("div", {
+              className: "d-kpi-value",
+              style: {
+                color: d.delivery.profit < 0 ? "#d92b22" : d.delivery.profit > 0 ? "#1f7a3d" : void 0
+              },
+              children: inr(d.delivery.profit)
+            })]
+          })]
+        }), /* @__PURE__ */ jsxs("p", {
+          className: "o-muted os-note",
+          style: {
+            margin: "8px 0 0"
+          },
+          children: ["Total P/L = order value − landing price − freight charges, for the ", d.delivery.pnlOrders.toLocaleString(), " sent order", d.delivery.pnlOrders === 1 ? "" : "s", " (Delivered, Fulfilled and RTO) shown by the filters above. A returned (RTO) order brings no value back, only its freight is a loss.", d.delivery.pnlSkipped ? /* @__PURE__ */ jsxs(Fragment, {
+            children: [" ", /* @__PURE__ */ jsxs("b", {
+              children: [d.delivery.pnlSkipped.toLocaleString(), " left out"]
+            }), " because a number is missing", d.delivery.pnlNoLanding ? /* @__PURE__ */ jsxs(Fragment, {
+              children: [": ", d.delivery.pnlNoLanding.toLocaleString(), " without a landing price (fill the ", /* @__PURE__ */ jsx(Link, {
+                to: "/app/landing-sheet",
+                children: "Landing Sheet"
+              }), ")"]
+            }) : "", d.delivery.pnlNoFreight ? /* @__PURE__ */ jsxs(Fragment, {
+              children: [d.delivery.pnlNoLanding ? "," : ":", " ", d.delivery.pnlNoFreight.toLocaleString(), " without a delivery charge yet"]
+            }) : "", "."]
+          }) : ""]
+        })]
+      }), /* @__PURE__ */ jsxs(Card, {
+        title: "RTO (Returns)",
+        children: [/* @__PURE__ */ jsxs("div", {
+          className: "d-kpis os-dc",
+          children: [/* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "RTO orders"
+            }), /* @__PURE__ */ jsx("div", {
+              className: "d-kpi-value",
+              style: d.delivery.rtoOrders ? {
+                color: "#d92b22"
+              } : void 0,
+              children: d.delivery.rtoOrders.toLocaleString()
+            })]
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "RTO items (pieces)"
+            }), /* @__PURE__ */ jsx("div", {
+              className: "d-kpi-value",
+              children: d.delivery.rtoItems.toLocaleString()
+            })]
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "RTO order value"
+            }), /* @__PURE__ */ jsx("div", {
+              className: "d-kpi-value",
+              children: inr(d.delivery.rtoValue)
+            })]
+          }), /* @__PURE__ */ jsxs("div", {
+            className: "d-kpi",
+            children: [/* @__PURE__ */ jsx("div", {
+              className: "d-kpi-label",
+              children: "Delhivery cost of RTO"
+            }), /* @__PURE__ */ jsx("div", {
+              className: "d-kpi-value",
+              style: d.delivery.rtoCost ? {
+                color: "#d92b22"
+              } : void 0,
+              children: inr(d.delivery.rtoCost)
+            })]
+          })]
+        }), /* @__PURE__ */ jsxs("p", {
+          className: "o-muted os-note",
+          style: {
+            margin: "8px 0 0"
+          },
+          children: ["A returned order is charged twice: the trip to the customer and the trip back, both from Delhivery", d.delivery.rto ? /* @__PURE__ */ jsxs(Fragment, {
+            children: [" (return trips: ", inr(d.delivery.rto), ")"]
+          }) : "", ".", d.delivery.rtoNoCharge ? /* @__PURE__ */ jsxs(Fragment, {
+            children: [" ", /* @__PURE__ */ jsxs("b", {
+              children: [d.delivery.rtoNoCharge.toLocaleString(), " RTO order", d.delivery.rtoNoCharge === 1 ? "" : "s", " without a Delhivery charge yet"]
+            }), " are not in the cost."]
+          }) : "", " Orders in one parcel share its charge equally."]
         })]
       }), /* @__PURE__ */ jsxs(Card, {
         title: "Delivery Charges",
@@ -16687,9 +17120,9 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
             })]
           }), /* @__PURE__ */ jsxs("div", {
             className: "d-kpi",
-            children: [/* @__PURE__ */ jsxs("div", {
+            children: [/* @__PURE__ */ jsx("div", {
               className: "d-kpi-label",
-              children: ["RTO (return trip)", d.delivery.rtoOrders ? ` · ${d.delivery.rtoOrders} orders` : ""]
+              children: "RTO (return trip)"
             }), /* @__PURE__ */ jsxs("div", {
               className: "d-kpi-value",
               style: d.delivery.rto ? {
@@ -16750,7 +17183,7 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
             })
           }), /* @__PURE__ */ jsx("span", {
             className: "o-muted",
-            children: "New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Hover the Freight cell of an order to see why one failed."
+            children: "New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Orders in one parcel (same tracking id) share its charge equally. Hover the Delivery Charges cell of an order to see why one failed."
           })]
         })]
       }), /* @__PURE__ */ jsxs(Card, {
@@ -17088,7 +17521,7 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
                 children: [cols.map((c) => first || ITEM_COLS.has(c.key) ? /* @__PURE__ */ jsx("td", {
                   style: frozenStyle(c, 3),
                   className: [c.key in left ? "os-frozen" : "", c.key === "profitLoss" && profitTone(r.v.profitLoss) ? `pl-${profitTone(r.v.profitLoss)}` : c.key === "deliveryCharges" && r.v.deliverySource ? `dc-${r.v.deliverySource}` : ""].filter(Boolean).join(" ") || void 0,
-                  title: c.key === "deliveryCharges" ? DC_TITLE[String(r.v.deliverySource ?? "")] : c.key === "freightForward" && r.v.freightNote ? String(r.v.freightNote) : void 0,
+                  title: c.key === "deliveryCharges" ? [DC_TITLE[String(r.v.deliverySource ?? "")], r.v.freightNote ? `Note: ${r.v.freightNote}` : ""].filter(Boolean).join(" ") || void 0 : c.key === "landingPrice" ? r.v.landingFrom === "sheet" ? "From the Landing Sheet (price of one piece x quantity). Type a number to use a different one for this order only." : r.v.landingMissing ? `Not filled in the Landing Sheet yet: ${r.v.landingMissing}. Type the order's landing price here, or fill the Landing Sheet.` : void 0 : void 0,
                   children: first || c.key !== "orderName" ? /* @__PURE__ */ jsx(Cell, {
                     row,
                     col: c
@@ -17153,11 +17586,364 @@ const app_orderSheet = UNSAFE_withComponentProps(function OrderSheet() {
     })]
   });
 });
-const headers$6 = (headersArgs) => boundary.headers(headersArgs);
+const headers$7 = (headersArgs) => boundary.headers(headersArgs);
 const route27 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
-  action: action$3,
+  action: action$4,
   default: app_orderSheet,
+  headers: headers$7,
+  loader: loader$8
+}, Symbol.toStringTag, { value: "Module" }));
+const PAGE$1 = 100;
+async function loadLandingSheet(shop, url) {
+  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 60).toLowerCase();
+  const onlyMissing = url.searchParams.get("missing") === "1";
+  const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
+  const [saved, orders] = await Promise.all([
+    prisma.landingPrice.findMany({ where: { shop } }),
+    prisma.orderSheet.findMany({ where: { shop, isManual: false, items: { not: null } }, select: { items: true }, take: 1e5 })
+  ]);
+  const map = /* @__PURE__ */ new Map();
+  for (const l of saved) {
+    map.set(l.skuKey, { skuKey: l.skuKey, sku: l.sku ?? "", productName: l.productName ?? "", price: l.price, weightG: l.weightG, orders: 0 });
+  }
+  for (const o of orders) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const i of parseItems(o.items)) {
+      if (i.quantity <= 0) continue;
+      const key2 = skuKeyOf(i.sku, i.name);
+      const row = map.get(key2) ?? map.set(key2, { skuKey: key2, sku: String(i.sku ?? "").trim(), productName: i.name, price: null, weightG: null, orders: 0 }).get(key2);
+      if (!row.productName) row.productName = i.name;
+      if (!seen.has(key2)) {
+        seen.add(key2);
+        row.orders++;
+      }
+    }
+  }
+  const all = [...map.values()].sort((a, b) => a.productName.localeCompare(b.productName) || a.sku.localeCompare(b.sku));
+  const missing = all.filter((r) => r.price === null).length;
+  const rows = all.filter((r) => (!q || `${r.sku} ${r.productName}`.toLowerCase().includes(q)) && (!onlyMissing || r.price === null));
+  return {
+    q,
+    onlyMissing,
+    page,
+    pages: Math.max(1, Math.ceil(rows.length / PAGE$1)),
+    listed: rows.length,
+    total: all.length,
+    missing,
+    rows: rows.slice((page - 1) * PAGE$1, page * PAGE$1)
+  };
+}
+async function saveLanding(shop, input) {
+  var _a2;
+  const key2 = input.skuKey.trim().slice(0, 200);
+  if (!key2) return { ok: false, message: "Product not found." };
+  const raw = input.value.trim();
+  let value = null;
+  if (raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || input.field === "weightG" && n > 1e6) return { ok: false, message: input.field === "price" ? "Enter a valid price." : "Enter the weight in grams." };
+    value = input.field === "weightG" ? Math.round(n) : Math.round(n * 1e4) / 1e4;
+  }
+  await prisma.landingPrice.upsert({
+    where: { shop_skuKey: { shop, skuKey: key2 } },
+    create: { shop, skuKey: key2, sku: ((_a2 = input.sku) == null ? void 0 : _a2.trim()) || (key2.startsWith("~") ? null : key2), productName: input.productName ?? null, [input.field]: value },
+    update: { [input.field]: value }
+  });
+  return { ok: true };
+}
+async function loadProductsFromShopify(shop, run = gql) {
+  var _a2, _b, _c;
+  let after = null;
+  let added = 0;
+  let total = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const data = await run(shop, `query($after: String) { products(first: 50, after: $after) { nodes { title variants(first: 100) { nodes { sku title } } } pageInfo { hasNextPage endCursor } } }`, { after });
+    for (const p of ((_a2 = data.products) == null ? void 0 : _a2.nodes) ?? []) {
+      for (const v of ((_b = p.variants) == null ? void 0 : _b.nodes) ?? []) {
+        const sku = String(v.sku ?? "").trim();
+        const vt = String(v.title ?? "").trim();
+        const name2 = vt && vt !== "Default Title" ? `${p.title} - ${vt}` : String(p.title ?? "");
+        const key2 = skuKeyOf(sku, name2);
+        if (!sku && !name2) continue;
+        total++;
+        const had = await prisma.landingPrice.findUnique({ where: { shop_skuKey: { shop, skuKey: key2 } }, select: { id: true } });
+        if (had) await prisma.landingPrice.update({ where: { id: had.id }, data: { productName: name2 } });
+        else {
+          await prisma.landingPrice.create({ data: { shop, skuKey: key2, sku: sku || null, productName: name2 } });
+          added++;
+        }
+      }
+    }
+    const info = (_c = data.products) == null ? void 0 : _c.pageInfo;
+    if (!(info == null ? void 0 : info.hasNextPage) || !info.endCursor) break;
+    after = info.endCursor;
+  }
+  return { added, total };
+}
+const loader$7 = async ({
+  request
+}) => {
+  const {
+    session
+  } = await authenticate.admin(request);
+  return loadLandingSheet(session.shop, new URL(request.url));
+};
+const action$3 = async ({
+  request
+}) => {
+  const {
+    session
+  } = await authenticate.admin(request);
+  const shop = session.shop;
+  const form = await request.formData();
+  const intent = String(form.get("intent") ?? "");
+  if (intent === "sync") {
+    try {
+      const r = await loadProductsFromShopify(shop);
+      return {
+        ok: true,
+        message: `${r.total.toLocaleString()} products read from Shopify, ${r.added.toLocaleString()} new.`
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        message: explainShopifyError(String(e.message ?? e))
+      };
+    }
+  }
+  if (intent === "save") {
+    const field = form.get("field") === "weightG" ? "weightG" : "price";
+    const r = await saveLanding(shop, {
+      skuKey: String(form.get("skuKey") ?? ""),
+      sku: String(form.get("sku") ?? ""),
+      productName: String(form.get("productName") ?? ""),
+      field,
+      value: String(form.get("value") ?? "")
+    });
+    if (r.ok && field === "price") scheduleSheetPush(shop);
+    return r;
+  }
+  return {
+    ok: false,
+    message: "Unknown action."
+  };
+};
+function Input({
+  row,
+  field
+}) {
+  const f = useFetcher();
+  const cur = row[field];
+  return /* @__PURE__ */ jsx("input", {
+    className: "os-in",
+    type: "number",
+    step: "any",
+    min: 0,
+    defaultValue: cur ?? "",
+    placeholder: field === "price" ? "₹ per piece" : "grams",
+    "aria-label": field === "price" ? `Landing price of ${row.productName || row.sku}` : `Weight in grams of ${row.productName || row.sku}`,
+    onBlur: (e) => {
+      if (e.target.value.trim() === String(cur ?? "")) return;
+      f.submit({
+        intent: "save",
+        skuKey: row.skuKey,
+        sku: row.sku,
+        productName: row.productName,
+        field,
+        value: e.target.value
+      }, {
+        method: "post"
+      });
+    },
+    onKeyDown: (e) => e.key === "Enter" && e.target.blur(),
+    style: f.data && f.data.ok === false ? {
+      borderColor: "#d92b22"
+    } : void 0
+  }, `${row.skuKey}-${field}-${cur ?? ""}`);
+}
+const app_landingSheet = UNSAFE_withComponentProps(function LandingSheet() {
+  const d = useLoaderData();
+  const result = useActionData();
+  const busy2 = useNavigation().state !== "idle";
+  const link = (over) => {
+    const p = new URLSearchParams({
+      q: d.q,
+      ...d.onlyMissing ? {
+        missing: "1"
+      } : {},
+      page: String(d.page),
+      ...over
+    });
+    for (const [k, v] of [...p]) if (!v || k === "page" && v === "1") p.delete(k);
+    return `?${p.toString()}`;
+  };
+  return /* @__PURE__ */ jsxs(Page, {
+    title: "Landing Sheet",
+    subtitle: "The landing price of one piece of every product. Order Update multiplies it by the quantity of each item, so every order gets its landing price by itself.",
+    actions: /* @__PURE__ */ jsx(Form, {
+      method: "post",
+      children: /* @__PURE__ */ jsxs("button", {
+        name: "intent",
+        value: "sync",
+        disabled: busy2,
+        children: [/* @__PURE__ */ jsx(RefreshCw, {
+          size: 14,
+          style: {
+            verticalAlign: -2,
+            marginRight: 6
+          }
+        }), "Load products from Shopify"]
+      })
+    }),
+    children: [(result == null ? void 0 : result.message) && /* @__PURE__ */ jsx(Banner, {
+      tone: result.ok ? "success" : "critical",
+      children: result.message
+    }), /* @__PURE__ */ jsxs(Card, {
+      children: [/* @__PURE__ */ jsxs("div", {
+        className: "o-row",
+        style: {
+          gap: 12,
+          flexWrap: "wrap",
+          marginBottom: 10
+        },
+        children: [/* @__PURE__ */ jsxs(Form, {
+          method: "get",
+          className: "o-row",
+          children: [/* @__PURE__ */ jsx("input", {
+            name: "q",
+            defaultValue: d.q,
+            placeholder: "Search SKU or product name",
+            "aria-label": "Search products",
+            style: {
+              width: 280
+            }
+          }), d.onlyMissing && /* @__PURE__ */ jsx("input", {
+            type: "hidden",
+            name: "missing",
+            value: "1"
+          }), /* @__PURE__ */ jsx("button", {
+            className: "ghost",
+            children: "Search"
+          })]
+        }), /* @__PURE__ */ jsxs(Link, {
+          to: link({
+            missing: d.onlyMissing ? "" : "1",
+            page: "1"
+          }),
+          className: d.onlyMissing ? "os-chip on" : "os-chip",
+          children: ["Only without a price (", d.missing.toLocaleString(), ")"]
+        }), /* @__PURE__ */ jsxs("span", {
+          className: "o-muted",
+          children: [d.listed.toLocaleString(), " of ", d.total.toLocaleString(), " products"]
+        })]
+      }), d.missing ? /* @__PURE__ */ jsxs("p", {
+        className: "o-muted",
+        style: {
+          margin: "0 0 10px"
+        },
+        children: [/* @__PURE__ */ jsx("b", {
+          children: d.missing.toLocaleString()
+        }), " product", d.missing === 1 ? " has" : "s have", " no landing price yet. An order with such a product shows no Landing Price and no Profit / Loss until you fill it in. Weight (optional, grams per piece) is used for the Delhivery charge when Shopify has no weight for the product."]
+      }) : null, /* @__PURE__ */ jsx("div", {
+        className: "os-wrap",
+        style: {
+          maxHeight: "none"
+        },
+        children: /* @__PURE__ */ jsxs("table", {
+          className: "os-table",
+          style: {
+            minWidth: 720
+          },
+          children: [/* @__PURE__ */ jsx("thead", {
+            children: /* @__PURE__ */ jsxs("tr", {
+              children: [/* @__PURE__ */ jsx("th", {
+                style: {
+                  width: 170
+                },
+                children: "SKU"
+              }), /* @__PURE__ */ jsx("th", {
+                children: "Product name"
+              }), /* @__PURE__ */ jsx("th", {
+                style: {
+                  width: 150
+                },
+                children: "Landing price (1 piece)"
+              }), /* @__PURE__ */ jsx("th", {
+                style: {
+                  width: 120
+                },
+                children: "Weight (g)"
+              }), /* @__PURE__ */ jsx("th", {
+                style: {
+                  width: 80
+                },
+                children: "Orders"
+              })]
+            })
+          }), /* @__PURE__ */ jsxs("tbody", {
+            children: [d.rows.length === 0 && /* @__PURE__ */ jsx("tr", {
+              children: /* @__PURE__ */ jsx("td", {
+                colSpan: 5,
+                className: "o-muted",
+                style: {
+                  padding: 18
+                },
+                children: "No products yet. Click “Load products from Shopify”, or wait for the first orders to sync."
+              })
+            }), d.rows.map((r) => /* @__PURE__ */ jsxs("tr", {
+              children: [/* @__PURE__ */ jsx("td", {
+                children: r.sku || /* @__PURE__ */ jsx("span", {
+                  className: "o-muted",
+                  children: "no SKU"
+                })
+              }), /* @__PURE__ */ jsx("td", {
+                children: r.productName
+              }), /* @__PURE__ */ jsx("td", {
+                children: /* @__PURE__ */ jsx(Input, {
+                  row: r,
+                  field: "price"
+                })
+              }), /* @__PURE__ */ jsx("td", {
+                children: /* @__PURE__ */ jsx(Input, {
+                  row: r,
+                  field: "weightG"
+                })
+              }), /* @__PURE__ */ jsx("td", {
+                children: r.orders.toLocaleString()
+              })]
+            }, r.skuKey))]
+          })]
+        })
+      }), d.pages > 1 && /* @__PURE__ */ jsxs("div", {
+        className: "o-row",
+        style: {
+          gap: 10,
+          marginTop: 10
+        },
+        children: [d.page > 1 && /* @__PURE__ */ jsx(Link, {
+          to: link({
+            page: String(d.page - 1)
+          }),
+          children: "← Previous"
+        }), /* @__PURE__ */ jsxs("span", {
+          className: "o-muted",
+          children: ["Page ", d.page, " of ", d.pages]
+        }), d.page < d.pages && /* @__PURE__ */ jsx(Link, {
+          to: link({
+            page: String(d.page + 1)
+          }),
+          children: "Next →"
+        })]
+      })]
+    })]
+  });
+});
+const headers$6 = (headersArgs) => boundary.headers(headersArgs);
+const route28 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+  __proto__: null,
+  action: action$3,
+  default: app_landingSheet,
   headers: headers$6,
   loader: loader$7
 }, Symbol.toStringTag, { value: "Module" }));
@@ -17281,7 +18067,7 @@ const app_orders = UNSAFE_withComponentProps(function Orders() {
   });
 });
 const headers$5 = (headersArgs) => boundary.headers(headersArgs);
-const route28 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route29 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_orders,
   headers: headers$5,
@@ -17408,7 +18194,7 @@ const app_products = UNSAFE_withComponentProps(function Products() {
   });
 });
 const headers$4 = (headersArgs) => boundary.headers(headersArgs);
-const route29 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route30 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_products,
   headers: headers$4,
@@ -17719,7 +18505,7 @@ const app_quickReplies = UNSAFE_withComponentProps(function QuickReplies() {
   });
 });
 const headers$3 = (headersArgs) => boundary.headers(headersArgs);
-const route30 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route31 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action: action$2,
   default: app_quickReplies,
@@ -19114,7 +19900,7 @@ const app_seo = UNSAFE_withComponentProps(function Seo() {
   });
 });
 const headers$2 = (headersArgs) => boundary.headers(headersArgs);
-const route31 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route32 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   default: app_seo,
   headers: headers$2,
@@ -19560,7 +20346,7 @@ const app_settings = UNSAFE_withComponentProps(function Settings() {
   });
 });
 const headers$1 = (headersArgs) => boundary.headers(headersArgs);
-const route32 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route33 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action: action$1,
   default: app_settings,
@@ -19577,7 +20363,7 @@ const loader$1 = async ({
     waiting: await getWaiting(session.shop)
   };
 };
-const route33 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route34 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   loader: loader$1
 }, Symbol.toStringTag, { value: "Module" }));
@@ -19880,14 +20666,14 @@ const app_whatsappWeb = UNSAFE_withComponentProps(function WhatsAppWeb() {
   });
 });
 const headers = (headersArgs) => boundary.headers(headersArgs);
-const route34 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+const route35 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
   action,
   default: app_whatsappWeb,
   headers,
   loader
 }, Symbol.toStringTag, { value: "Module" }));
-const serverManifest = { "entry": { "module": "/assets/entry.client-B2DhYD8P.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [] }, "routes": { "root": { "id": "root", "parentId": void 0, "path": "", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/root-Bbx3Gsj_.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/_index/route": { "id": "routes/_index/route", "parentId": "root", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/route-DVOni--r.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/health": { "id": "routes/health", "parentId": "root", "path": "health", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/health-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/auth.$": { "id": "routes/auth.$", "parentId": "root", "path": "auth/*", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/auth._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.scopes_update": { "id": "routes/webhooks.app.scopes_update", "parentId": "root", "path": "webhooks/app/scopes_update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.scopes_update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.uninstalled": { "id": "routes/webhooks.app.uninstalled", "parentId": "root", "path": "webhooks/app/uninstalled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.uninstalled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.cancelled": { "id": "routes/webhooks.orders.cancelled", "parentId": "root", "path": "webhooks/orders/cancelled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.cancelled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.create": { "id": "routes/webhooks.orders.create", "parentId": "root", "path": "webhooks/orders/create", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.create-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.updated": { "id": "routes/webhooks.orders.updated", "parentId": "root", "path": "webhooks/orders/updated", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.updated-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.products.update": { "id": "routes/webhooks.products.update", "parentId": "root", "path": "webhooks/products/update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.products.update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.avatar.$id": { "id": "routes/api.avatar.$id", "parentId": "root", "path": "api/avatar/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.avatar._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.chat": { "id": "routes/api.chat", "parentId": "root", "path": "api/chat", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.chat-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.image-editor.$": { "id": "routes/api.image-editor.$", "parentId": "root", "path": "api/image-editor/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.image-editor._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.media.$id": { "id": "routes/api.media.$id", "parentId": "root", "path": "api/media/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.media._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.send": { "id": "routes/api.send", "parentId": "root", "path": "api/send", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.send-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.seo.$": { "id": "routes/api.seo.$", "parentId": "root", "path": "api/seo/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.seo._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.webhooks.whatsapp": { "id": "routes/api.webhooks.whatsapp", "parentId": "root", "path": "api/webhooks/whatsapp", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.webhooks.whatsapp-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app": { "id": "routes/app", "parentId": "root", "path": "app", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": true, "module": "/assets/app-PvawTcA5.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/x-CUdg-5nA.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/layout-dashboard-PTsrsAOL.js", "/assets/sparkles-DEkIhHE9.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app._index": { "id": "routes/app._index", "parentId": "routes/app", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app._index-B4wr5CFa.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/circle-check-CdACTwfw.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.billing-data": { "id": "routes/app.billing-data", "parentId": "routes/app", "path": "billing-data", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.billing-data-z6T6wYvQ.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.conversations": { "id": "routes/app.conversations", "parentId": "routes/app", "path": "conversations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.conversations-DFKp-DzS.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.enquiries": { "id": "routes/app.enquiries", "parentId": "routes/app", "path": "enquiries", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.enquiries-D5k6QdFp.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-bulk": { "id": "routes/app.image-bulk", "parentId": "routes/app", "path": "image-bulk", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-bulk-Biz3GsgO.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/image-editor-Dkh2175b.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-editor": { "id": "routes/app.image-editor", "parentId": "routes/app", "path": "image-editor", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-editor-DBmIUyk-.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-products": { "id": "routes/app.image-products", "parentId": "routes/app", "path": "image-products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-products-CPdL2U14.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.integrations": { "id": "routes/app.integrations", "parentId": "routes/app", "path": "integrations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.integrations-lbf5E_tw.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.logs": { "id": "routes/app.logs", "parentId": "routes/app", "path": "logs", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.logs-Bda31WVv.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.order-sheet": { "id": "routes/app.order-sheet", "parentId": "routes/app", "path": "order-sheet", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.order-sheet-DZEjOUW1.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/layout-dashboard-PTsrsAOL.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/download-B5lLFQ81.js", "/assets/x-CUdg-5nA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.orders": { "id": "routes/app.orders", "parentId": "routes/app", "path": "orders", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.orders-0hVLtLmc.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.products": { "id": "routes/app.products", "parentId": "routes/app", "path": "products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.products-vrOF8-7e.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.quick-replies": { "id": "routes/app.quick-replies", "parentId": "routes/app", "path": "quick-replies", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.quick-replies-DKKEx323.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.seo": { "id": "routes/app.seo", "parentId": "routes/app", "path": "seo", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.seo-DBQrE-8C.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/circle-check-CdACTwfw.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js", "/assets/download-B5lLFQ81.js", "/assets/rotate-ccw-BprJTMCp.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.settings": { "id": "routes/app.settings", "parentId": "routes/app", "path": "settings", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.settings-ClZwSu9l.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.waiting": { "id": "routes/app.waiting", "parentId": "routes/app", "path": "waiting", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/app.waiting-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.whatsapp-web": { "id": "routes/app.whatsapp-web", "parentId": "routes/app", "path": "whatsapp-web", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.whatsapp-web-6X5SYdWT.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 } }, "url": "/assets/manifest-1434501d.js", "version": "1434501d", "sri": void 0 };
+const serverManifest = { "entry": { "module": "/assets/entry.client-B2DhYD8P.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [] }, "routes": { "root": { "id": "root", "parentId": void 0, "path": "", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/root-Bbx3Gsj_.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/_index/route": { "id": "routes/_index/route", "parentId": "root", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/route-DVOni--r.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/health": { "id": "routes/health", "parentId": "root", "path": "health", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/health-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/auth.$": { "id": "routes/auth.$", "parentId": "root", "path": "auth/*", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/auth._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.scopes_update": { "id": "routes/webhooks.app.scopes_update", "parentId": "root", "path": "webhooks/app/scopes_update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.scopes_update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.app.uninstalled": { "id": "routes/webhooks.app.uninstalled", "parentId": "root", "path": "webhooks/app/uninstalled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.app.uninstalled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.cancelled": { "id": "routes/webhooks.orders.cancelled", "parentId": "root", "path": "webhooks/orders/cancelled", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.cancelled-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.create": { "id": "routes/webhooks.orders.create", "parentId": "root", "path": "webhooks/orders/create", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.create-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.orders.updated": { "id": "routes/webhooks.orders.updated", "parentId": "root", "path": "webhooks/orders/updated", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.orders.updated-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/webhooks.products.update": { "id": "routes/webhooks.products.update", "parentId": "root", "path": "webhooks/products/update", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/webhooks.products.update-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.avatar.$id": { "id": "routes/api.avatar.$id", "parentId": "root", "path": "api/avatar/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.avatar._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.chat": { "id": "routes/api.chat", "parentId": "root", "path": "api/chat", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.chat-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.image-editor.$": { "id": "routes/api.image-editor.$", "parentId": "root", "path": "api/image-editor/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.image-editor._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.media.$id": { "id": "routes/api.media.$id", "parentId": "root", "path": "api/media/:id", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.media._id-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.send": { "id": "routes/api.send", "parentId": "root", "path": "api/send", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.send-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.seo.$": { "id": "routes/api.seo.$", "parentId": "root", "path": "api/seo/*", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.seo._-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/api.webhooks.whatsapp": { "id": "routes/api.webhooks.whatsapp", "parentId": "root", "path": "api/webhooks/whatsapp", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/api.webhooks.whatsapp-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app": { "id": "routes/app", "parentId": "root", "path": "app", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": true, "module": "/assets/app-CqAXD4zP.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/x-CUdg-5nA.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/layout-dashboard-PTsrsAOL.js", "/assets/sparkles-DEkIhHE9.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app._index": { "id": "routes/app._index", "parentId": "routes/app", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app._index-B4wr5CFa.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/wand-sparkles-Z3WonEnQ.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/circle-check-CdACTwfw.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.billing-data": { "id": "routes/app.billing-data", "parentId": "routes/app", "path": "billing-data", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.billing-data-z6T6wYvQ.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.conversations": { "id": "routes/app.conversations", "parentId": "routes/app", "path": "conversations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.conversations-DFKp-DzS.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.enquiries": { "id": "routes/app.enquiries", "parentId": "routes/app", "path": "enquiries", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.enquiries-D5k6QdFp.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-bulk": { "id": "routes/app.image-bulk", "parentId": "routes/app", "path": "image-bulk", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-bulk-Biz3GsgO.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/image-editor-Dkh2175b.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-editor": { "id": "routes/app.image-editor", "parentId": "routes/app", "path": "image-editor", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-editor-DBmIUyk-.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.image-products": { "id": "routes/app.image-products", "parentId": "routes/app", "path": "image-products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.image-products-CPdL2U14.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ImageOptionsForm-DPjBMNU2.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/image-editor-Dkh2175b.js", "/assets/ui-CCPWwTiq.js", "/assets/image-products-BpLzRnjK.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/rotate-ccw-BprJTMCp.js", "/assets/download-B5lLFQ81.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/shopping-bag-COoHNGPk.js", "/assets/sparkles-DEkIhHE9.js", "/assets/chevron-down-DXhzW4VA.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.integrations": { "id": "routes/app.integrations", "parentId": "routes/app", "path": "integrations", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.integrations-lbf5E_tw.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.logs": { "id": "routes/app.logs", "parentId": "routes/app", "path": "logs", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.logs-Bda31WVv.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.order-sheet": { "id": "routes/app.order-sheet", "parentId": "routes/app", "path": "order-sheet", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.order-sheet-C00qQUHO.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/useAutoRefresh-Bwi9F4c1.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/layout-dashboard-PTsrsAOL.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/download-B5lLFQ81.js", "/assets/x-CUdg-5nA.js", "/assets/refresh-cw-13aEfiD3.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.landing-sheet": { "id": "routes/app.landing-sheet", "parentId": "routes/app", "path": "landing-sheet", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.landing-sheet-Cr4LW4zN.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/refresh-cw-13aEfiD3.js", "/assets/createLucideIcon-DsmJuneY.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.orders": { "id": "routes/app.orders", "parentId": "routes/app", "path": "orders", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.orders-0hVLtLmc.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.products": { "id": "routes/app.products", "parentId": "routes/app", "path": "products", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.products-vrOF8-7e.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.quick-replies": { "id": "routes/app.quick-replies", "parentId": "routes/app", "path": "quick-replies", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.quick-replies-DKKEx323.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.seo": { "id": "routes/app.seo", "parentId": "routes/app", "path": "seo", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.seo-DBQrE-8C.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/ProgressBar-D6JY6vUU.js", "/assets/createLucideIcon-DsmJuneY.js", "/assets/circle-check-CdACTwfw.js", "/assets/undo-2-CuUAHLgs.js", "/assets/x-CUdg-5nA.js", "/assets/chevron-down-DXhzW4VA.js", "/assets/download-B5lLFQ81.js", "/assets/rotate-ccw-BprJTMCp.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.settings": { "id": "routes/app.settings", "parentId": "routes/app", "path": "settings", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.settings-ClZwSu9l.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js", "/assets/useAppBridge-Bj34gXAL.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.waiting": { "id": "routes/app.waiting", "parentId": "routes/app", "path": "waiting", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": false, "hasErrorBoundary": false, "module": "/assets/app.waiting-l0sNRNKZ.js", "imports": [], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 }, "routes/app.whatsapp-web": { "id": "routes/app.whatsapp-web", "parentId": "routes/app", "path": "whatsapp-web", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasClientMiddleware": false, "hasDefaultExport": true, "hasErrorBoundary": false, "module": "/assets/app.whatsapp-web-6X5SYdWT.js", "imports": ["/assets/jsx-runtime-8POF5vqj.js", "/assets/ui-CCPWwTiq.js"], "css": [], "clientActionModule": void 0, "clientLoaderModule": void 0, "clientMiddlewareModule": void 0, "hydrateFallbackModule": void 0 } }, "url": "/assets/manifest-c396c6a6.js", "version": "c396c6a6", "sri": void 0 };
 const assetsBuildDirectory = "build/client";
 const basename = "/";
 const future = { "unstable_optimizeDeps": false, "v8_passThroughRequests": false, "v8_trailingSlashAwareDataRequests": false, "unstable_previewServerPrerendering": false, "v8_middleware": false, "v8_splitRouteModules": false, "v8_viteEnvironmentApi": false };
@@ -20122,13 +20908,21 @@ const routes = {
     caseSensitive: void 0,
     module: route27
   },
+  "routes/app.landing-sheet": {
+    id: "routes/app.landing-sheet",
+    parentId: "routes/app",
+    path: "landing-sheet",
+    index: void 0,
+    caseSensitive: void 0,
+    module: route28
+  },
   "routes/app.orders": {
     id: "routes/app.orders",
     parentId: "routes/app",
     path: "orders",
     index: void 0,
     caseSensitive: void 0,
-    module: route28
+    module: route29
   },
   "routes/app.products": {
     id: "routes/app.products",
@@ -20136,7 +20930,7 @@ const routes = {
     path: "products",
     index: void 0,
     caseSensitive: void 0,
-    module: route29
+    module: route30
   },
   "routes/app.quick-replies": {
     id: "routes/app.quick-replies",
@@ -20144,7 +20938,7 @@ const routes = {
     path: "quick-replies",
     index: void 0,
     caseSensitive: void 0,
-    module: route30
+    module: route31
   },
   "routes/app.seo": {
     id: "routes/app.seo",
@@ -20152,7 +20946,7 @@ const routes = {
     path: "seo",
     index: void 0,
     caseSensitive: void 0,
-    module: route31
+    module: route32
   },
   "routes/app.settings": {
     id: "routes/app.settings",
@@ -20160,7 +20954,7 @@ const routes = {
     path: "settings",
     index: void 0,
     caseSensitive: void 0,
-    module: route32
+    module: route33
   },
   "routes/app.waiting": {
     id: "routes/app.waiting",
@@ -20168,7 +20962,7 @@ const routes = {
     path: "waiting",
     index: void 0,
     caseSensitive: void 0,
-    module: route33
+    module: route34
   },
   "routes/app.whatsapp-web": {
     id: "routes/app.whatsapp-web",
@@ -20176,7 +20970,7 @@ const routes = {
     path: "whatsapp-web",
     index: void 0,
     caseSensitive: void 0,
-    module: route34
+    module: route35
   }
 };
 const allowedActionOrigins = false;

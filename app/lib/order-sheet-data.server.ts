@@ -4,6 +4,8 @@ import { addPeriod, bucketOrders, dayParam, earliestStart, parseDay, PERIOD_COUN
 import { statusCounts } from "./order-store.server.ts";
 import { profitLoss } from "./profit.ts";
 import { deliveryCharge, hasTracking, type RtoMode } from "./delhivery.ts";
+import { applyMoney, type MoneyCtx } from "./order-money.ts";
+import { loadMoneyCtx } from "./order-money.server.ts";
 
 const PAGE_SIZE = 50;
 const rtoMode = (): RtoMode => ((process.env.DELHIVERY_RTO_MODE ?? "sum").trim().toLowerCase() === "replace" ? "replace" : "sum");
@@ -12,42 +14,90 @@ type ChargeInput = { status: string; deliveryCharges: number | null; shippingCha
 const charge = (r: ChargeInput) => deliveryCharge(hasTracking(r) ? r : { ...r, freightForward: null, freightRto: null }, rtoMode());
 
 /**
- * The "Delivery Charges" card: what delivery costs for the orders the page is showing (the same filter: status, search, dates), all pages.
- * Only dispatched orders (with an AWB) that are not cancelled have a delivery cost; `missing` are those without a number yet.
+ * The money cards: what delivery costs, what the returned (RTO) orders cost, and the profit / loss, for the orders the page is showing
+ * (the same filter: status, search, dates), all pages. `ctx` shares the freight of orders in one parcel and gives the Landing Sheet prices.
+ *  - Delivery: dispatched orders (with a tracking id) that are not cancelled. `missing` are those without a number yet.
+ *  - RTO: every returned order: its items, its value, and what Delhivery charged (the trip to the customer + the trip back).
+ *  - Profit / loss: sent orders (Delivered, Fulfilled, RTO). Order value - landing price - freight. An order whose landing price or freight is not known
+ *    is left out (`pnlSkipped`) instead of guessing; a returned order only costs its freight.
  */
-export async function deliverySummary(where: Record<string, unknown>) {
+export async function deliverySummary(where: Record<string, unknown>, ctx: MoneyCtx) {
   const rows = await prisma.orderSheet.findMany({
     where: { ...where, isManual: false },
-    select: { status: true, deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, trackingNo: true, trackingNos: true, awb: true },
+    select: {
+      id: true, status: true, amount: true, qty: true, items: true, landingPrice: true, isManual: true,
+      deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, trackingNo: true, trackingNos: true, awb: true,
+    },
     take: 50_000,
   });
   const mode = rtoMode();
-  const out = { total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, rtoOrders: 0 };
-  for (const r of rows) {
-    if (r.status === "Cancelled" || !(r.trackingNo || r.awb)) continue;
-    out.orders++;
+  const out = {
+    total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0,
+    rtoOrders: 0, rtoItems: 0, rtoValue: 0, rtoCost: 0, rtoCostOrders: 0, rtoNoCharge: 0,
+    pnlOrders: 0, pnlSkipped: 0, pnlNoLanding: 0, pnlNoFreight: 0, orderValue: 0, landing: 0, freight: 0, profit: 0,
+  };
+  for (const raw of rows) {
+    if (raw.status === "Cancelled") continue;
+    const r = applyMoney(raw, ctx);
     const c = charge(r);
-    if (c.value === null) {
-      out.missing++;
-      continue;
-    }
-    out.withCharge++;
-    out.total += c.value;
-    if (c.source === "manual") out.typed += c.value;
-    else if (c.source === "shopify") out.shopify += c.value; // the shipping line the customer paid: no Delhivery number yet, not a Delhivery cost
-    else if (r.status === "RTO") {
+    const tracked = hasTracking(r);
+    if (r.status === "RTO") {
       out.rtoOrders++;
-      const rto = r.freightRto ?? 0;
-      out.rto += mode === "replace" ? c.value : rto;
-      out.forward += mode === "replace" ? 0 : c.value - rto;
-    } else out.forward += c.value;
+      out.rtoItems += parseItems(r.items).reduce((a, i) => a + i.quantity, 0) || r.qty || 0;
+      out.rtoValue += r.amount ?? 0;
+      if (c.value === null) out.rtoNoCharge++;
+      else {
+        out.rtoCost += c.value;
+        out.rtoCostOrders++;
+      }
+    }
+    if (tracked) {
+      out.orders++;
+      if (c.value === null) out.missing++;
+      else {
+        out.withCharge++;
+        out.total += c.value;
+        if (c.source === "manual") out.typed += c.value;
+        else if (c.source === "shopify") out.shopify += c.value; // the shipping line the customer paid: no Delhivery number yet, not a Delhivery cost
+        else if (r.status === "RTO") {
+          const rto = r.freightRto ?? 0;
+          out.rto += mode === "replace" ? c.value : rto;
+          out.forward += mode === "replace" ? 0 : c.value - rto;
+        } else out.forward += c.value;
+      }
+    }
+    if (r.status === "Delivered" || r.status === "Fulfilled" || r.status === "RTO") {
+      const p = profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: c.value });
+      if (p === null) {
+        out.pnlSkipped++;
+        if (c.value === null) out.pnlNoFreight++;
+        else out.pnlNoLanding++;
+      } else {
+        out.pnlOrders++;
+        out.profit += p;
+        out.freight += c.value ?? 0;
+        if (r.status !== "RTO") {
+          out.orderValue += r.amount ?? 0;
+          out.landing += r.landingPrice ?? 0;
+        }
+      }
+    }
   }
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  return { ...out, total: r2(out.total), forward: r2(out.forward), rto: r2(out.rto), typed: r2(out.typed), shopify: r2(out.shopify), average: out.withCharge ? r2(out.total / out.withCharge) : 0 };
+  return {
+    ...out,
+    total: r2(out.total), forward: r2(out.forward), rto: r2(out.rto), typed: r2(out.typed), shopify: r2(out.shopify),
+    average: out.withCharge ? r2(out.total / out.withCharge) : 0,
+    rtoValue: r2(out.rtoValue), rtoCost: r2(out.rtoCost), orderValue: r2(out.orderValue), landing: r2(out.landing), freight: r2(out.freight), profit: r2(out.profit),
+  };
 }
 
 const EXPORT_MAX = 20_000;
-const NO_DELIVERY = { total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, rtoOrders: 0, average: 0 };
+const NO_DELIVERY = {
+  total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, average: 0,
+  rtoOrders: 0, rtoItems: 0, rtoValue: 0, rtoCost: 0, rtoCostOrders: 0, rtoNoCharge: 0,
+  pnlOrders: 0, pnlSkipped: 0, pnlNoLanding: 0, pnlNoFreight: 0, orderValue: 0, landing: 0, freight: 0, profit: 0,
+};
 
 /** What the address asks for: search, status, dates. `base` is the same without the status (the counters ignore it). */
 function parseSheetUrl(shop: string, url: URL) {
@@ -76,24 +126,28 @@ export async function exportOrderSheet(shop: string, url: URL, scope: "all" | "p
   const { where, page } = parseSheetUrl(shop, url);
   const total = await prisma.orderSheet.count({ where });
   const rows = await prisma.orderSheet.findMany({ where, orderBy, take: scope === "page" ? PAGE_SIZE : EXPORT_MAX, skip: scope === "page" ? (page - 1) * PAGE_SIZE : 0 });
-  return { total, truncated: scope === "all" && total > EXPORT_MAX, rows: rows.map(toSheetRow) };
+  const ctx = await loadMoneyCtx(shop);
+  return { total, truncated: scope === "all" && total > EXPORT_MAX, rows: rows.map((r) => toSheetRow(r, ctx)) };
 }
 
 /** Everything the Order Update page needs: rows, counters, the counters by period, filters. */
 export async function loadOrderSheet(shop: string, url: URL) {
   const { q, status, page, kind, from, to, tab, base, where } = parseSheetUrl(shop, url);
 
-  const [rows, listed, counts, sync, everything, gs, windowOrders, delivery] = await Promise.all([
+  const ctx = await loadMoneyCtx(shop);
+  const [rows, listed, counts, sync, everything, gs, windowOrders, delivery, handAdded, shopifyTotal] = await Promise.all([
     // the table rows are only needed on the Sheet tab
     tab === "sheet" ? prisma.orderSheet.findMany({ where, orderBy, take: PAGE_SIZE, skip: (page - 1) * PAGE_SIZE }) : Promise.resolve([]),
     prisma.orderSheet.count({ where }),
-    statusCounts(base),
+    statusCounts({ ...base, isManual: false }), // the counters are Shopify orders; rows added by hand are not orders
     prisma.orderSyncState.findUnique({ where: { shop } }),
     prisma.orderSheet.count({ where: { shop } }),
     prisma.googleSheetConfig.findUnique({ where: { shop } }),
     // the counters by period and the Delivery Charges card are only on the Overview tab
-    tab === "overview" ? prisma.orderSheet.findMany({ where: { shop, orderDate: { gte: earliestStart(kind) } }, select: { orderDate: true, status: true }, take: 100_000 }) : Promise.resolve([]),
-    tab === "overview" ? deliverySummary(where) : Promise.resolve(NO_DELIVERY),
+    tab === "overview" ? prisma.orderSheet.findMany({ where: { shop, isManual: false, orderDate: { gte: earliestStart(kind) } }, select: { orderDate: true, status: true }, take: 100_000 }) : Promise.resolve([]),
+    tab === "overview" ? deliverySummary(where, ctx) : Promise.resolve(NO_DELIVERY),
+    prisma.orderSheet.count({ where: { ...base, isManual: true } }),
+    tab === "overview" ? shopifyOrderTotal(shop) : Promise.resolve(null),
   ]);
 
   return {
@@ -102,20 +156,43 @@ export async function loadOrderSheet(shop: string, url: URL) {
       key: r.key, label: r.label, current: r.current, total: r.total, Delivered: r.Delivered, Unfulfilled: r.Unfulfilled, Fulfilled: r.Fulfilled,
       Cancelled: r.Cancelled, RTO: r.RTO, from: dayParam(r.start), to: dayParam(addPeriod(r.end, "day", -1)),
     })),
-    q, status, page, listed, pages: Math.max(1, Math.ceil(listed / PAGE_SIZE)), counts, everything, delivery,
+    q, status, page, listed, pages: Math.max(1, Math.ceil(listed / PAGE_SIZE)), counts, everything, delivery, handAdded, shopifyTotal, shopifyRows: tab === "overview" ? await prisma.orderSheet.count({ where: { shop, isManual: false } }) : 0,
     gsheet: gs && {
       mode: gs.mode, id: gs.spreadsheetId, url: gs.scriptUrl, title: gs.spreadsheetTitle, email: gs.saEmail, enabled: gs.enabled,
       lastPushAt: iso(gs.lastPushAt), rows: gs.lastPushRows, lastError: gs.lastError,
     },
     sync: sync && { lastSyncAt: iso(sync.lastSyncAt), lastFullSyncAt: iso(sync.lastFullSyncAt), lastError: sync.lastError, lastCount: sync.lastCount },
-    rows: rows.map(toSheetRow),
+    rows: rows.map((r) => toSheetRow(r, ctx)),
   };
+}
+
+// How many orders Shopify itself has (asked at most every 10 minutes), to show next to the sheet's own total.
+const totalCache = new Map<string, { at: number; n: number | null }>();
+async function shopifyOrderTotal(shop: string): Promise<number | null> {
+  const hit = totalCache.get(shop);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.n;
+  let n: number | null = null;
+  try {
+    const { gql } = await import("./shopify-data.server.ts"); // loaded only when asked: it needs the Shopify app
+    const data = (await Promise.race([
+      gql(shop, "query { ordersCount(limit: null) { count } }", {}),
+      new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 4_000)),
+    ])) as { ordersCount?: { count?: unknown } };
+    const c = Number(data?.ordersCount?.count);
+    n = Number.isFinite(c) ? c : null;
+  } catch {
+    n = null;
+  }
+  totalCache.set(shop, { at: Date.now(), n });
+  return n;
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 /** One order row as the sheet shows it (and the CSV exports it). */
-function toSheetRow(r: Awaited<ReturnType<typeof prisma.orderSheet.findMany>>[number]) {
+function toSheetRow(row: Awaited<ReturnType<typeof prisma.orderSheet.findMany>>[number], ctx: MoneyCtx) {
+  const r = applyMoney(row, ctx); // this order's share of its parcel's freight, and its landing price (typed, or from the Landing Sheet)
+  const dc = charge(r);
   return {
       id: r.id, isManual: r.isManual, status: r.status,
       // one table row per item; an order without stored items (hand-added row, or not read yet) is one row
@@ -128,12 +205,14 @@ function toSheetRow(r: Awaited<ReturnType<typeof prisma.orderSheet.findMany>>[nu
         callStatus: r.callStatus, finalDecision: r.finalDecision, remarks: r.isManual ? r.status : r.remarks, employeeRemark: r.employeeRemark,
         dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify), awb: r.awb ?? r.trackingNos ?? r.trackingNo,
         // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
-        deliveryCharges: charge(r).value,
-        deliverySource: charge(r).source,
-        freightForward: hasTracking(r) ? r.freightForward : null, freightRto: hasTracking(r) ? r.freightRto : null, freightNote: hasTracking(r) ? r.freightNote : null,
+        deliveryCharges: dc.value,
+        deliverySource: dc.source,
+        freightRto: hasTracking(r) ? r.freightRto : null, freightNote: hasTracking(r) ? r.freightNote : null,
         landingPrice: r.landingPrice,
+        landingFrom: r.landingFrom,
+        landingMissing: r.landingMissing.join(", "),
         // filled in by the app: amount - landing price - delivery charges (RTO: minus the delivery charges only; see lib/profit.ts)
-        profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: charge(r).value }),
+        profitLoss: profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: dc.value }),
       } as Record<string, string | number | null>,
   };
 }

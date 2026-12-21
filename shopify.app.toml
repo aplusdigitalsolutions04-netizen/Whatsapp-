@@ -7,7 +7,7 @@ embedded = true
 
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
-scopes = "read_orders,read_customers,read_products,write_products,write_files"
+scopes = "read_orders,read_all_orders,read_customers,read_products,write_products,write_files"
 
 # Declares "Direct API access" for the embedded app. Without it the Shopify admin prints "ShopifyQL plugin is not available because this
 # embedded app does not declare Direct API Access" in the browser console on every page. It adds no new permission (no scope change):

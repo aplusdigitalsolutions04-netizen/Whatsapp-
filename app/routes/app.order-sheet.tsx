@@ -7,6 +7,7 @@ import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
 import { SHEET_STATUSES, type SheetStatus } from "../lib/order-map";
 import { profitTone } from "../lib/profit";
+import { pieceFromOrderTotal } from "../lib/order-money";
 import { exportOrderSheet, loadOrderSheet } from "../lib/order-sheet-data.server";
 import { toCsv } from "../lib/seo/csv";
 import { istDay } from "../lib/ist-day";
@@ -54,7 +55,6 @@ const COLS: Col[] = [
   { key: "employeeRemark", label: "Employee Remark", kind: "text", src: "manual", w: 220 },
   { key: "dispatchDate", label: "Dispatch Date", kind: "date", src: "manual", w: 118 },
   { key: "awb", label: "AWB/Tracking No.", kind: "text", src: "manual", w: 150 },
-  { key: "freightForward", label: "Freight (Delhivery)", kind: "readonly", src: "shopify", w: 120 },
   { key: "freightRto", label: "RTO Charges", kind: "readonly", src: "shopify", w: 105 },
   { key: "deliveryCharges", label: "Delivery Charges", kind: "number", src: "manual", w: 115 },
   { key: "landingPrice", label: "Landing Price", kind: "number", src: "manual", w: 110 },
@@ -192,6 +192,22 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       value = field === "qty" ? Math.round(n) : n;
     }
     if (field === "qty" && value === null) value = 0;
+    // A landing price typed for a Shopify order: when it tells the price of one SKU that the Landing Sheet does not have yet, it goes into the Landing Sheet
+    // (so every order of that SKU gets it) and the order follows the sheet. Otherwise it stays on this order only.
+    if (field === "landingPrice" && !row.isManual && typeof value === "number") {
+      const prices = new Map((await prisma.landingPrice.findMany({ where: { shop, price: { not: null } }, select: { skuKey: true, price: true } })).map((l) => [l.skuKey, l.price as number]));
+      const piece = pieceFromOrderTotal(row.items, value, prices);
+      if (piece && !prices.has(piece.skuKey)) {
+        await prisma.landingPrice.upsert({
+          where: { shop_skuKey: { shop, skuKey: piece.skuKey } },
+          create: { shop, skuKey: piece.skuKey, sku: piece.sku, productName: piece.name, price: piece.price },
+          update: { price: piece.price, productName: piece.name },
+        });
+        await prisma.orderSheet.update({ where: { id }, data: { landingPrice: null } });
+        scheduleSheetPush(shop);
+        return { ok: true, message: `Saved in the Landing Sheet: ${piece.sku ?? piece.name} = ₹${piece.price} per piece. Every order of it follows.` };
+      }
+    }
     // Editing an auto-filled column on a Shopify row (alt mobile, dispatch date, AWB, charges) stores the employee's own value.
     await prisma.orderSheet.update({ where: { id }, data: { [field]: value } });
     scheduleSheetPush(shop);
@@ -218,7 +234,7 @@ function Cell({ row, col }: { row: { id: string; isManual: boolean; v: Record<st
   };
 
   if (!editable) {
-    const text = col.kind === "date" ? day(raw as string | null) : col.key === "amount" || col.key === "unitPrice" || col.key === "freightForward" || col.key === "freightRto" ? money(raw) : col.key === "profitLoss" ? signed(raw) : String(raw ?? "");
+    const text = col.kind === "date" ? day(raw as string | null) : col.key === "amount" || col.key === "unitPrice" || col.key === "freightRto" ? money(raw) : col.key === "profitLoss" ? signed(raw) : String(raw ?? "");
     return <span className="os-ro" title={text}>{text}</span>;
   }
   const key = `${row.id}-${col.key}-${raw ?? ""}`;
@@ -328,6 +344,7 @@ export default function OrderSheet() {
   const yesterday = istDay(new Date(now - 86_400_000));
   const weekAgo = istDay(new Date(now - 6 * 86_400_000));
   const monthStart = `${today.slice(0, 8)}01`;
+  const inr = (n: number) => `${n < 0 ? "−" : ""}₹${Math.abs(n).toLocaleString("en-IN")}`;
   const cards: [string, number, string][] = [
     ["Total Orders", d.counts.total, ""],
     ["Delivered", d.counts.Delivered, "Delivered"],
@@ -462,9 +479,39 @@ export default function OrderSheet() {
       </div>
       <p className="o-muted os-note">
         {d.from || d.to ? <>Counts are for orders placed {d.from ? `from ${d.from} ` : ""}{d.to ? `to ${d.to}` : ""}{d.q ? ` matching “${d.q}”` : ""}.</> : d.q ? <>Counts are for orders matching “{d.q}”.</> : <>Counts cover all {d.counts.total.toLocaleString()} synced orders.</>}{" "}
-        Each order is in one status only. Delivered never includes RTO or Cancelled orders; RTO is set only after Delhivery&apos;s tracking (by the tracking id) confirms the parcel came back, and Cancelled holds only cancelled orders (Fulfilled = sent, not yet delivered).
+        {d.shopifyTotal !== null && d.shopifyTotal !== d.shopifyRows && !d.from && !d.to && !d.q ? (
+          <b style={{ color: "#b8541a" }}>Shopify has {d.shopifyTotal.toLocaleString()} orders but this sheet has {d.shopifyRows.toLocaleString()}. {d.shopifyTotal > d.shopifyRows ? "Shopify only gives an app the last 60 days of orders unless its read_all_orders permission is granted to the app; or a sync is still running." : "Some orders were deleted in Shopify."}{" "}</b>
+        ) : null}
+        These counters are Shopify orders only{d.handAdded ? ` (${d.handAdded.toLocaleString()} row${d.handAdded === 1 ? "" : "s"} added by hand ${d.handAdded === 1 ? "is" : "are"} not counted)` : ""}. Each order is in one status only. Delivered never includes RTO or Cancelled orders; RTO is set only after Delhivery&apos;s tracking (by the tracking id) confirms the parcel came back, and Cancelled holds only cancelled orders (Fulfilled = sent, not yet delivered).
         {d.sync?.lastSyncAt && <> Last sync {when(d.sync.lastSyncAt)}.</>}
       </p>
+
+      <Card title="Profit / Loss" action={<Link to="/app/landing-sheet">Landing Sheet →</Link>}>
+        <div className="d-kpis os-dc">
+          <div className="d-kpi"><div className="d-kpi-label">Order value</div><div className="d-kpi-value">{inr(d.delivery.orderValue)}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">− Landing price</div><div className="d-kpi-value">{inr(d.delivery.landing)}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">− Freight charges</div><div className="d-kpi-value">{inr(d.delivery.freight)}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">Total P/L</div><div className="d-kpi-value" style={{ color: d.delivery.profit < 0 ? "#d92b22" : d.delivery.profit > 0 ? "#1f7a3d" : undefined }}>{inr(d.delivery.profit)}</div></div>
+        </div>
+        <p className="o-muted os-note" style={{ margin: "8px 0 0" }}>
+          Total P/L = order value − landing price − freight charges, for the {d.delivery.pnlOrders.toLocaleString()} sent order{d.delivery.pnlOrders === 1 ? "" : "s"} (Delivered, Fulfilled and RTO) shown by the filters above.
+          A returned (RTO) order brings no value back, only its freight is a loss.
+          {d.delivery.pnlSkipped ? <> <b>{d.delivery.pnlSkipped.toLocaleString()} left out</b> because a number is missing{d.delivery.pnlNoLanding ? <>: {d.delivery.pnlNoLanding.toLocaleString()} without a landing price (fill the <Link to="/app/landing-sheet">Landing Sheet</Link>)</> : ""}{d.delivery.pnlNoFreight ? <>{d.delivery.pnlNoLanding ? "," : ":"} {d.delivery.pnlNoFreight.toLocaleString()} without a delivery charge yet</> : ""}.</> : ""}
+        </p>
+      </Card>
+
+      <Card title="RTO (Returns)">
+        <div className="d-kpis os-dc">
+          <div className="d-kpi"><div className="d-kpi-label">RTO orders</div><div className="d-kpi-value" style={d.delivery.rtoOrders ? { color: "#d92b22" } : undefined}>{d.delivery.rtoOrders.toLocaleString()}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">RTO items (pieces)</div><div className="d-kpi-value">{d.delivery.rtoItems.toLocaleString()}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">RTO order value</div><div className="d-kpi-value">{inr(d.delivery.rtoValue)}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">Delhivery cost of RTO</div><div className="d-kpi-value" style={d.delivery.rtoCost ? { color: "#d92b22" } : undefined}>{inr(d.delivery.rtoCost)}</div></div>
+        </div>
+        <p className="o-muted os-note" style={{ margin: "8px 0 0" }}>
+          A returned order is charged twice: the trip to the customer and the trip back, both from Delhivery{d.delivery.rto ? <> (return trips: {inr(d.delivery.rto)})</> : ""}.
+          {d.delivery.rtoNoCharge ? <> <b>{d.delivery.rtoNoCharge.toLocaleString()} RTO order{d.delivery.rtoNoCharge === 1 ? "" : "s"} without a Delhivery charge yet</b> are not in the cost.</> : ""} Orders in one parcel share its charge equally.
+        </p>
+      </Card>
 
       <Card
         title="Delivery Charges"
@@ -475,7 +522,7 @@ export default function OrderSheet() {
         <div className="d-kpis os-dc">
           <div className="d-kpi"><div className="d-kpi-label">Total delivery charges</div><div className="d-kpi-value">₹{d.delivery.total.toLocaleString("en-IN")}</div></div>
           <div className="d-kpi"><div className="d-kpi-label">Forward (to the customer)</div><div className="d-kpi-value">₹{d.delivery.forward.toLocaleString("en-IN")}</div></div>
-          <div className="d-kpi"><div className="d-kpi-label">RTO (return trip){d.delivery.rtoOrders ? ` · ${d.delivery.rtoOrders} orders` : ""}</div><div className="d-kpi-value" style={d.delivery.rto ? { color: "#d92b22" } : undefined}>₹{d.delivery.rto.toLocaleString("en-IN")}</div></div>
+          <div className="d-kpi"><div className="d-kpi-label">RTO (return trip)</div><div className="d-kpi-value" style={d.delivery.rto ? { color: "#d92b22" } : undefined}>₹{d.delivery.rto.toLocaleString("en-IN")}</div></div>
           <div className="d-kpi"><div className="d-kpi-label">Average per order</div><div className="d-kpi-value">₹{d.delivery.average.toLocaleString("en-IN")}</div></div>
         </div>
         <p className="o-muted os-note" style={{ margin: "8px 0 10px" }}>
@@ -495,7 +542,7 @@ export default function OrderSheet() {
             <Form method="post" onSubmit={(e) => { if (!window.confirm("Fetch the Delhivery charge again for ALL dispatched orders? Charges you typed are kept.")) e.preventDefault(); }}>
               <button className="ghost" name="intent" value="freight-reset" disabled={busy}>Recalculate all</button>
             </Form>
-            <span className="o-muted">New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Hover the Freight cell of an order to see why one failed.</span>
+            <span className="o-muted">New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Orders in one parcel (same tracking id) share its charge equally. Hover the Delivery Charges cell of an order to see why one failed.</span>
           </div>
         )}
       </Card>
@@ -626,7 +673,7 @@ export default function OrderSheet() {
                   <tr key={`${r.id}-${i}`} className={`os-row st-${r.status}${first ? "" : " os-sub"}`}>
                     {cols.map((c) =>
                       first || ITEM_COLS.has(c.key) ? (
-                        <td key={c.key} style={frozenStyle(c, 3)} className={[c.key in left ? "os-frozen" : "", c.key === "profitLoss" && profitTone(r.v.profitLoss as number | null) ? `pl-${profitTone(r.v.profitLoss as number | null)}` : c.key === "deliveryCharges" && r.v.deliverySource ? `dc-${r.v.deliverySource}` : ""].filter(Boolean).join(" ") || undefined} title={c.key === "deliveryCharges" ? DC_TITLE[String(r.v.deliverySource ?? "")] : c.key === "freightForward" && r.v.freightNote ? String(r.v.freightNote) : undefined}>
+                        <td key={c.key} style={frozenStyle(c, 3)} className={[c.key in left ? "os-frozen" : "", c.key === "profitLoss" && profitTone(r.v.profitLoss as number | null) ? `pl-${profitTone(r.v.profitLoss as number | null)}` : c.key === "deliveryCharges" && r.v.deliverySource ? `dc-${r.v.deliverySource}` : ""].filter(Boolean).join(" ") || undefined} title={c.key === "deliveryCharges" ? [DC_TITLE[String(r.v.deliverySource ?? "")], r.v.freightNote ? `Note: ${r.v.freightNote}` : ""].filter(Boolean).join(" ") || undefined : c.key === "landingPrice" ? (r.v.landingFrom === "sheet" ? "From the Landing Sheet (price of one piece x quantity). Type a number to use a different one for this order only." : r.v.landingMissing ? `Not filled in the Landing Sheet yet: ${r.v.landingMissing}. Type the order's landing price here, or fill the Landing Sheet.` : undefined) : undefined}>
                           {first || c.key !== "orderName" ? <Cell row={row} col={c} /> : <span className="os-ro os-dim" title={String(r.v.orderName ?? "")}>{String(r.v.orderName ?? "")}</span>}
                         </td>
                       ) : (

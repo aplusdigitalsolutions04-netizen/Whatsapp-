@@ -266,6 +266,8 @@ model OrderSheet {
   courierStatus     String?
   courierRto        Boolean  @default(false)
   courierCheckedAt  DateTime?
+  // The weight Delhivery charged for the parcel (grams), from its tracking answer: the freight estimate uses it instead of a guess.
+  courierWeightG    Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -601,4 +603,21 @@ model ImsPush {
 
   @@unique([shop, orderGid])
   @@index([shop, status, nextAttemptAt])
+}
+
+// Landing Sheet: what one piece of a product costs the owner (landing price), by SKU (a product without a SKU is keyed "~<product name>").
+// The Order Update sheet multiplies it by the quantity of every item of an order. weightG (optional) is used for the Delhivery freight when Shopify has no weight.
+model LandingPrice {
+  id          String   @id @default(cuid())
+  shop        String
+  skuKey      String
+  sku         String?
+  productName String?
+  price       Float?
+  weightG     Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([shop, skuKey])
+  @@index([shop])
 }

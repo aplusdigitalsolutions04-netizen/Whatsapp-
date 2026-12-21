@@ -233,7 +233,7 @@ test("Delhivery status for the page names the missing settings and never a value
 
 test("Google Sheet: Delivery Charges (column AA) holds the Delhivery charge, forward + RTO for a returned order; the freight columns are at the end", async () => {
   const { rowToValues, sheetRows, SHEET_HEADERS } = await import("../app/lib/google-sheet-format.ts");
-  assert.deepEqual(SHEET_HEADERS.slice(-2), ["Freight (Delhivery)", "RTO Charges"]);
+  assert.deepEqual(SHEET_HEADERS.slice(-2), ["Item No.", "RTO Charges"]);
   const base = {
     callDate: null, employeeName: null, orderName: "#1", orderDate: null, customerName: null, productName: "P", qty: 1, amount: 1000, paymentType: "COD",
     primaryMobile: null, altMobile: null, altMobileShopify: null, fullAddress: null, landmark: null, city: null, state: null, pinCode: null,
@@ -242,17 +242,17 @@ test("Google Sheet: Delivery Charges (column AA) holds the Delhivery charge, for
     deliveryCharges: null, shippingCharge: 40, landingPrice: 700, freightForward: 75, freightRto: null,
   };
   const v = rowToValues(base);
-  assert.equal(v.length, 33);
-  assert.deepEqual([v[26], v[31], v[32]], [75, 75, ""], "Delivery Charges = Delhivery's charge (not the 40 the customer paid), freight in AF");
+  assert.equal(v.length, 32);
+  assert.deepEqual([v[26], v[31]], [75, ""], "Delivery Charges = Delhivery's charge (not the 40 the customer paid); RTO Charges (AF) is only for a returned order");
   assert.equal(v[28], 225, "profit = 1000 - 700 - 75");
   const rto = rowToValues({ ...base, status: "RTO", freightForward: 55, freightRto: 50 });
-  assert.deepEqual([rto[26], rto[31], rto[32], rto[28]], [105, 55, 50, -105], "an RTO order: charges both ways, and the loss is those charges");
+  assert.deepEqual([rto[26], rto[31], rto[28]], [105, 50, -105], "an RTO order: charges both ways, and the loss is those charges");
   assert.equal(rowToValues({ ...base, status: "RTO", freightForward: 55, freightRto: 50 }, 0, "replace")[26], 50);
   assert.equal(rowToValues({ ...base, deliveryCharges: 90 })[26], 90, "a typed charge wins");
   assert.equal(rowToValues({ ...base, freightForward: null })[26], "", "no Delhivery data: empty (the shipping line the customer paid is not a cost)");
   const items = JSON.stringify([{ name: "A", quantity: 1, unitPrice: 500, sku: null }, { name: "B", quantity: 1, unitPrice: 500, sku: null }]);
   const rows = sheetRows({ ...base, items });
-  assert.deepEqual([rows[1][26], rows[1][31], rows[1][32]], ["", "", ""], "the charge is on the first item row only, so a sum is right");
+  assert.deepEqual([rows[1][26], rows[1][31]], ["", ""], "the charge is on the first item row only, so a sum is right");
 });
 
 test("Delhivery: the real HTTP request (address, token header, JSON answer, error codes) against a local Delhivery stand-in", async () => {
@@ -305,7 +305,7 @@ test("Delivery Charges card numbers: Delhivery forward / RTO, typed and Shopify'
   await order({ status: "Fulfilled" }); // nothing yet: missing
   await order({ status: "Cancelled", freightForward: 99 }); // cancelled: not counted
   await order({ status: "Unfulfilled", trackingNo: null, awb: null }); // not dispatched: not counted
-  const d = await deliverySummary({ shop: SHOP });
+  const d = await deliverySummary({ shop: SHOP }, { parcels: new Map(), prices: new Map() });
   assert.deepEqual(
     { total: d.total, forward: d.forward, rto: d.rto, typed: d.typed, shopify: d.shopify, orders: d.orders, withCharge: d.withCharge, missing: d.missing, rtoOrders: d.rtoOrders },
     { total: 245, forward: 115, rto: 50, typed: 80, shopify: 0, orders: 5, withCharge: 3, missing: 2, rtoOrders: 1 },

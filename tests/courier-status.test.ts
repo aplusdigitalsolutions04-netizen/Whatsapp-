@@ -166,6 +166,6 @@ test("Delhivery charges: refreshed every day, blank when the order has no tracki
   const { rows } = await loadOrderSheet(SHOP, new URL("http://x/?tab=sheet&q=%23d"));
   const v = (n: string) => rows.find((r: any) => r.v.orderName === n).v;
   assert.equal(v("#d3").deliveryCharges, null);
-  assert.equal(v("#d3").freightForward, null, "blank without a tracking id");
+  assert.equal(v("#d3").freightRto, null, "blank without a tracking id");
   assert.equal(v("#d2").deliveryCharges, 71.5);
 });

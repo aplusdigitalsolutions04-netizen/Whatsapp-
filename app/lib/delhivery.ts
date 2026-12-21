@@ -164,7 +164,14 @@ export function deliveryCharge(r: ChargeRow, rtoMode: RtoMode = "sum"): Delivery
 
 // ---------- tracking status (RTO detection) ----------
 
-export type CourierState = { awb: string; status: string; statusType: string; rto: boolean };
+export type CourierState = { awb: string; status: string; statusType: string; rto: boolean; /** The weight Delhivery charged for the parcel, in grams (null when its answer has none). */ chargedWeightG: number | null };
+
+/** Delhivery's ChargedWeight in grams. A number under 20 cannot be grams for a parcel: it is kilograms. */
+export function chargedWeightG(v: unknown): number | null {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.round(n < 20 ? n * 1000 : n);
+}
 
 /** Tracking request for up to 50 waybills at once: GET <base>/api/v1/packages/json/?waybill=A,B,C (header: Authorization: Token ...). */
 export const trackUrl = (cfg: Pick<DelhiveryConfig, "base">, awbs: string[]) => `${cfg.base}/api/v1/packages/json/?waybill=${awbs.map(encodeURIComponent).join(",")}`;
@@ -191,7 +198,7 @@ export function parseTracking(json: unknown): CourierState[] {
     const status = String(st.Status ?? "").trim();
     if (!awb || !status) continue;
     const statusType = String(st.StatusType ?? "").trim();
-    out.push({ awb, status, statusType, rto: isRtoStatus(status, statusType) });
+    out.push({ awb, status, statusType, rto: isRtoStatus(status, statusType), chargedWeightG: chargedWeightG(sh?.ChargedWeight) });
   }
   return out;
 }

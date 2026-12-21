@@ -518,3 +518,5 @@ mark.wa-hit { background: #ffe9a8; color: inherit; border-radius: 3px; padding: 
 .os-presets { gap: 8px; margin: -2px 0 10px; font-size: 12.5px; flex-wrap: wrap; }
 .orderly .os-presets a { padding: 3px 11px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: var(--ink-2); text-decoration: none; font-weight: 600; }
 .orderly .os-presets a.on { background: var(--beige); color: var(--mocha); border-color: var(--sand); }
+.os-chip { display: inline-block; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 12.5px; font-weight: 600; color: var(--ink-2); text-decoration: none; }
+.os-chip.on { background: var(--beige); color: var(--mocha); border-color: var(--sand); }

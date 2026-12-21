@@ -6,7 +6,7 @@ import { deliveryCharge, hasTracking, type RtoMode } from "./delhivery.ts";
 import { profitLoss } from "./profit.ts";
 
 /**
- * The 33 columns, in the exact order of the calling sheet (AB = Landing Price, AC = Profit / Loss, filled in by the app).
+ * The 32 columns, in the exact order of the calling sheet (AB = Landing Price, AC = Profit / Loss, filled in by the app).
  * The sheet has ONE ROW PER ITEM: Order ID, Product Name (= item name), Qty and Unit Price (AD) are the item's; Item No. (AE) is 1 on the
  * first row of an order and 2, 3... on the next items. Everything else (amount, call details, delivery, landing price, profit) is on the first row only.
  */
@@ -15,7 +15,7 @@ export const SHEET_HEADERS = [
   "Payment Type", "Primary Mobile", "Alternate Mobile", "Full Address", "Landmark", "City", "State", "PIN Code",
   "Address Confirmed", "COD Amount Confirmed", "Delivery Available", "Customer Wants Order", "Call Status",
   "Final Decision", "Remarks", "Employee Remark", "Dispatch Date", "AWB/Tracking No.", "Delivery Charges",
-  "Landing Price", "Profit / Loss", "Unit Price", "Item No.", "Freight (Delhivery)", "RTO Charges",
+  "Landing Price", "Profit / Loss", "Unit Price", "Item No.", "RTO Charges",
 ] as const;
 
 /** Column letter of "Item No." (31st): the counters count only rows where it is 1, so an order with 3 items is still one order. */
@@ -79,7 +79,7 @@ export function rowToValues(r: SheetRow, index = 0, rtoMode: RtoMode = "sum"): (
     text(r.finalDecision), remarks, text(r.employeeRemark),
     day(r.dispatchDate ?? r.dispatchDateShopify), text(r.awb ?? r.trackingNos ?? r.trackingNo), dc ?? "",
     r.landingPrice ?? "", profitLoss({ status: r.status, amount: r.amount, landingPrice: r.landingPrice, deliveryCharges: dc }) ?? "",
-    itemCells[0], itemCells[1], (hasTracking(r) ? r.freightForward : null) ?? "", (hasTracking(r) ? r.freightRto : null) ?? "",
+    itemCells[0], itemCells[1], (hasTracking(r) ? r.freightRto : null) ?? "",
   ];
 }
 
@@ -107,7 +107,7 @@ export function parseServiceAccount(raw: string): { email: string; privateKey: s
 }
 
 /** A1 range for the data rows, e.g. 'Order Calling Sheet'!A2:AG1001 */
-export const dataRange = (tab: string, from: number, to: number) => `'${tab.replace(/'/g, "''")}'!A${from}:AG${to}`;
+export const dataRange = (tab: string, from: number, to: number) => `'${tab.replace(/'/g, "''")}'!A${from}:AF${to}`;
 
 /** Where the Profit / Loss column sits (AC, the 29th): green when above zero, red when below. */
 export const PROFIT_COL = "AC";
@@ -231,7 +231,7 @@ export function appsScriptCode(token: string): string {
     "      var body = sh.getRange(5, 1, d.rows.length, cols);",
     "      body.setNumberFormat('@'); // keep phone numbers and text exactly as sent",
     "      sh.getRange(5, 7, d.rows.length, 2).setNumberFormat('General'); // Qty, Order Amount",
-    "      sh.getRange(5, 27, d.rows.length, 7).setNumberFormat('General'); // Delivery Charges, Landing Price, Profit / Loss, Unit Price, Item No., Freight, RTO Charges",
+    "      sh.getRange(5, 27, d.rows.length, 6).setNumberFormat('General'); // Delivery Charges, Landing Price, Profit / Loss, Unit Price, Item No., RTO Charges",
     "      body.setValues(d.rows);",
     "    }",
     "    addColours(sh, cols);",
