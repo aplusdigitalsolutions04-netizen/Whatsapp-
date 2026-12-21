@@ -268,6 +268,13 @@ model OrderSheet {
   courierCheckedAt  DateTime?
   // The weight Delhivery charged for the parcel (grams), from its tracking answer: the freight estimate uses it instead of a guess.
   courierWeightG    Int?
+  // The REAL Delhivery bill of the parcel (not an estimate): from an invoice CSV the owner uploads, or from Delhivery's billing API when one is set up.
+  // The whole parcel's amount is stored on each order of the parcel and shared equally, like the estimate. It replaces freightForward / freightRto.
+  billedForward     Float?
+  billedRto         Float?
+  billedAt          DateTime?
+  billedCheckedAt   DateTime?
+  billedSource      String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

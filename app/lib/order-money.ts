@@ -73,6 +73,8 @@ export type MoneyInput = {
   id: string; status: string; isManual?: boolean;
   awb?: string | null; trackingNo?: string | null; trackingNos?: string | null;
   freightForward: number | null; freightRto: number | null;
+  /** The real Delhivery bill of the parcel (invoice CSV / billing API); it replaces the estimate above. */
+  billedForward?: number | null; billedRto?: number | null;
   landingPrice: number | null; items?: string | null;
 };
 export type MoneyCtx = { parcels: Map<string, string[]>; prices: Map<string, number> };
@@ -81,7 +83,7 @@ export type MoneyCtx = { parcels: Map<string, string[]>; prices: Map<string, num
  * The order with its parcel share of the freight and its real landing price (typed on the order, else from the Landing Sheet).
  * `landingFrom` says where the number comes from; `landingMissing` lists the SKUs without a price when the order has none.
  */
-export function applyMoney<T extends MoneyInput>(r: T, ctx: MoneyCtx): T & { landingFrom: "order" | "sheet" | ""; landingMissing: string[] } {
+export function applyMoney<T extends MoneyInput>(r: T, ctx: MoneyCtx): T & { landingFrom: "order" | "sheet" | ""; landingMissing: string[]; chargeBilled: boolean } {
   const key = parcelKey(r);
   const ids = key && r.status !== "Cancelled" ? ctx.parcels.get(key) ?? [] : [];
   let landing = r.landingPrice;
@@ -95,7 +97,11 @@ export function applyMoney<T extends MoneyInput>(r: T, ctx: MoneyCtx): T & { lan
       from = "sheet";
     }
   }
-  return { ...r, freightForward: parcelShare(r.freightForward, ids, r.id), freightRto: parcelShare(r.freightRto, ids, r.id), landingPrice: landing, landingFrom: from, landingMissing: missing };
+  // the real bill (when there is one) replaces the estimate; either way the orders of one parcel share it equally
+  const fwd = r.billedForward ?? r.freightForward;
+  const rto = r.billedRto ?? r.freightRto;
+  const chargeBilled = r.billedForward != null && (r.status !== "RTO" || r.billedRto != null);
+  return { ...r, freightForward: parcelShare(fwd, ids, r.id), freightRto: parcelShare(rto, ids, r.id), landingPrice: landing, landingFrom: from, landingMissing: missing, chargeBilled };
 }
 
 /** Builds the parcel table: tracking id -> ids of the orders (not cancelled) in that parcel, sorted so the shares are stable. */

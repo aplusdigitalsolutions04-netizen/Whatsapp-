@@ -6,6 +6,7 @@ import { scheduleSheetPush } from "./google-sheets.server";
 import { gql, type GqlRunner } from "./shopify-data.server";
 import { ORDER_SHEET_FIELDS } from "./order-map";
 import { parcelKey, skuKeyOf } from "./order-money";
+import { processBillingQueue } from "./delhivery-bill.server";
 import { notifyOrder } from "./order-notify.server";
 
 // Fetches the freight of dispatched orders from Delhivery's B2C charges estimator and stores it on the order (freightForward / freightRto).
@@ -172,6 +173,8 @@ function dueWhere(now: Date) {
       { OR: [{ trackingNo: { not: null } }, { awb: { not: null } }] },
       retry,
       { OR: [{ freightForward: null }, { status: "RTO", freightRto: null }, daily] },
+      // a parcel with its real bill is not estimated any more (an RTO one still waits for the bill of its return trip)
+      { OR: [{ billedForward: null }, { status: "RTO", billedRto: null }] },
     ],
   };
 }
@@ -360,6 +363,7 @@ export function startDelhiveryWorker() {
   worker.timer = setInterval(() => {
     void processFreightQueue().catch(() => undefined);
     void processTrackingQueue().catch(() => undefined);
+    void processBillingQueue().catch(() => undefined);
   }, TICK_MS);
   worker.timer.unref?.();
 }

@@ -59,8 +59,9 @@ test("Order Update page: the Delivery Charges card and the freight columns", asy
     return renderToString(React.createElement(StaticRouterProvider, { router: createStaticRouter(handler.dataRoutes, ctx), context: ctx })).replace(/<!-- -->/g, "");
   };
   const render = async (delhivery: any) => (await render1(delhivery, "overview")) + (await render1(delhivery, "sheet")); // the card is on Overview, the columns on Sheet
-  const off = await render({ configured: false, missing: ["DELHIVERY_API_TOKEN", "DELHIVERY_ORIGIN_PIN"], pending: 0, mode: "S", rtoMode: "sum", defaultWeightG: 500 });
+  const off = await render({ configured: false, missing: ["DELHIVERY_API_TOKEN", "DELHIVERY_ORIGIN_PIN"], pending: 0, mode: "S", rtoMode: "sum", defaultWeightG: 500, billing: { configured: false, missing: ["DELHIVERY_BILLING_URL"] } });
   for (const t of ["Delivery Charges", "Total delivery charges", "Forward (to the customer)", "RTO (return trip)", "Average per order", ">RTO Charges<", "Total P/L", "RTO order value", "Delhivery cost of RTO", "Delhivery not set up", "DELHIVERY_API_TOKEN, DELHIVERY_ORIGIN_PIN"]) assert.ok(off.includes(t), t);
+  for (const t of ["Upload Delhivery invoice CSV", "DELHIVERY_BILLING_URL"]) assert.ok(off.includes(t), t);
   assert.ok(!off.includes(">Freight (Delhivery)<"), "Freight and Delivery Charges are one column now");
   assert.ok(off.includes("₹170"), "total = 60 (delivered) + 55 + 55 (the returned order costs forward + return)");
   assert.ok(off.includes("₹115"), "forward = 60 + 55");
@@ -68,5 +69,6 @@ test("Order Update page: the Delivery Charges card and the freight columns", asy
   assert.ok(off.includes("1 without one yet"), "the order that has no Delhivery charge yet is counted as missing");
   assert.ok(off.includes("dc-delhivery"), "the Delivery Charges cell of a Delhivery number is marked");
   const on = await render({ configured: true, missing: [], pending: 4, mode: "S", rtoMode: "sum", defaultWeightG: 500 });
+  assert.ok(on.includes("are estimates (not the real bill yet)"), "the card says the charges are estimates until a bill is loaded");
   assert.ok(on.includes("Delhivery connected") && on.includes("Fetch Delhivery charges (4 waiting)") && on.includes("Recalculate all"));
 });
