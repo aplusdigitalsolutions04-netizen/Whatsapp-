@@ -14,6 +14,7 @@ import { pool } from "../lib/image/pool.server";
 import { useAutoRefresh } from "../components/useAutoRefresh";
 import { Donut, Spark, StackedBars } from "../components/charts";
 import { imsConfig } from "../lib/order-sources";
+import { statusLabel } from "../lib/order-map";
 import { Badge, Card, Page } from "../components/ui";
 
 const withTimeout = <T,>(p: Promise<T>, ms: number, fallback: T) => Promise.race([p, new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
@@ -116,7 +117,7 @@ export default function Dashboard() {
   const every = d.range > 14 ? 3 : d.range > 7 ? 2 : 1;
   const hours = d.hours as unknown as Record<string, number | string>[];
   const peak = d.hours.reduce((a, b) => (b.count > a.count ? b : a), d.hours[0]);
-  const orderSegments = Object.entries(d.orders.status).map(([label, value]) => ({ label, value, color: STATUS_COLOR[label] }));
+  const orderSegments = Object.entries(d.orders.status).map(([label, value]) => ({ label: statusLabel(label), value, color: STATUS_COLOR[label] }));
   const callMax = Math.max(1, ...d.orders.calls.map((c) => c.count));
   const cur = k.revenue.currency;
   const ser = (key: "orders" | "revenue" | "incoming" | "outgoing") => d.days.map((x) => x[key]);

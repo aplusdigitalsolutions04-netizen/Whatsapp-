@@ -133,7 +133,7 @@ test("google sheet: 32 columns in order, employee values win, safe parsing", asy
   const v = rowToValues(base);
   assert.equal(v.length, 32);
   assert.equal(v[10], "+919811111111"); // alternate mobile falls back to Shopify's
-  assert.equal(v[22], "Fulfilled · In transit");
+  assert.equal(v[22], "In-Transit", "shown as In-Transit (and not 'In transit' twice)");
   assert.equal(v[24], "2026-11-02");
   assert.equal(v[25], "AWB123");
   assert.equal(v[26], 40); // the employee's delivery charge beats Shopify's shipping line
@@ -171,4 +171,15 @@ test("several parcels: every tracking number is shown, a cancelled shipment is i
   assert.equal(m.dispatchDateShopify?.toISOString(), "2026-12-11T05:00:00.000Z", "the cancelled shipment's date is not the dispatch date");
   assert.equal(m.status, "Fulfilled");
   assert.equal(m.remarks, "Fulfilled \u00b7 In transit", "not 'Delivered' while one parcel is still on its way");
+});
+
+test("Fulfilled is shown as In-Transit: names, remarks and the sheet colour; the stored status stays Fulfilled", async () => {
+  const { statusLabel, remarkLabel } = await import("../app/lib/order-map.ts");
+  assert.equal(statusLabel("Fulfilled"), "In-Transit");
+  assert.deepEqual(["Delivered", "RTO", "Cancelled", "Unfulfilled"].map(statusLabel), ["Delivered", "RTO", "Cancelled", "Unfulfilled"]);
+  assert.equal(remarkLabel("Fulfilled"), "In-Transit");
+  assert.equal(remarkLabel("Fulfilled · Out for Delivery"), "In-Transit · Out for Delivery");
+  assert.equal(remarkLabel("Fulfilled · In Transit"), "In-Transit", "not said twice");
+  assert.equal(remarkLabel("Delivered"), "Delivered");
+  assert.equal(remarkLabel(null), "");
 });

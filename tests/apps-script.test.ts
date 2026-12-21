@@ -50,10 +50,10 @@ test("apps script url must be Google's own /exec address", () => {
 test("sheet layout: counters on top, headers in row 4, data from row 5", () => {
   assert.equal(HEADER_ROW, 4);
   assert.equal(FIRST_DATA_ROW, 5);
-  assert.deepEqual([...COUNTER_LABELS], ["Total Orders", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO (Returns)"]);
+  assert.deepEqual([...COUNTER_LABELS], ["Total Orders", "Delivered", "In-Transit", "Unfulfilled", "Cancelled", "RTO (Returns)"]);
   const f = counterFormulas();
   assert.equal(f.length, 6);
-  assert.ok(f[2].includes('"Fulfilled*"'), "Fulfilled (sent, not delivered) has its own counter, so the counters add up to the total");
+  assert.ok(f[2].includes('"In-Transit*"'), "In-Transit (sent, not delivered) has its own counter, so the counters add up to the total");
   assert.equal(f[0], "=COUNTIF(AE5:AE,1)", "total orders = rows where Item No. is 1, so an order with 3 items counts once");
   assert.ok(f[1].startsWith("=COUNTIFS(AE5:AE,1,W5:W,"), "status counters count first rows only");
   assert.ok(f[3].includes('"Unfulfilled*"') && f[3].includes('"Partially*"'));
@@ -85,7 +85,7 @@ test("7-day counters: the last 7 days first, to the right of the all-time counte
   assert.equal(grid[0].length, 24);
   assert.equal(grid[0][0], "Last 7 days · 29 Oct – 04 Nov");
   assert.equal(grid[0][6], "Previous 7 days · 22 Oct – 28 Oct");
-  assert.deepEqual(grid[1].slice(0, 6), ["Total", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO"]);
+  assert.deepEqual(grid[1].slice(0, 6), ["Total", "Delivered", "In-Transit", "Unfulfilled", "Cancelled", "RTO"]);
   assert.deepEqual(grid[2].slice(0, 6), [2, 1, 0, 1, 0, 0]);
 
   const w = run({ token: "tok123", action: "write", tab: "T", headers: [...SHEET_HEADERS], rows: [["a"]], weeklyFull: weeks.map((x) => [x.label, ...x.counts]) });
@@ -93,7 +93,7 @@ test("7-day counters: the last 7 days first, to the right of the all-time counte
   const at2 = (r: number, c: number, h: number, wd: number) => w.writes.sets.find((x) => x.at.join() === [r, c, h, wd].join());
   assert.deepEqual(at2(3, 8, 1, 6)?.values, [[2, 1, 0, 1, 0, 0]], "the last 7 days' numbers sit in H3:M3");
   assert.deepEqual(at2(3, 14, 1, 6)?.values, [[2, 0, 0, 0, 1, 1]], "the 7 days before sit in N3:S3");
-  assert.deepEqual(at2(2, 8, 1, 6)?.values, [["Total", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO"]]);
+  assert.deepEqual(at2(2, 8, 1, 6)?.values, [["Total", "Delivered", "In-Transit", "Unfulfilled", "Cancelled", "RTO"]]);
   assert.equal(w.writes.merges.length, 4, "one merged label cell per week");
   assert.ok(w.writes.ranges.some((r) => r.join() === [4, 1, 1, 32].join()), "the header row is still row 4");
   assert.ok(w.writes.ranges.some((r) => r.join() === [5, 1, 1, 32].join()), "orders still start at row 5");

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import prisma from "../db.server";
+import { statusLabel } from "./order-map";
 import { BILLING_FIELDS, MAX_BILLING_ORDERS, orderToRows, parseOrderIds, type BillingRow } from "./billing-data";
 import { orderNameMatches, parseOrderRef, type OrderRef } from "./order-ref";
 import { gql, shopOrderPrefix, type GqlRunner } from "./shopify-data.server";
@@ -66,7 +67,7 @@ export async function fetchBillingOrders(shop: string, text: string, run: GqlRun
   try {
     const saved = await prisma.orderSheet.findMany({ where: { shop, orderName: { in: found } }, select: { orderName: true, status: true } });
     const byName = new Map(saved.map((s) => [s.orderName, s.status]));
-    for (const r of rows) r.status = byName.get(r.orderId) ?? r.status;
+    for (const r of rows) r.status = statusLabel(byName.get(r.orderId) ?? r.status);
   } catch {
     /* the billing rows are still right without it */
   }

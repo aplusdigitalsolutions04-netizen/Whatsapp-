@@ -5,7 +5,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { Download, ExternalLink, LayoutDashboard, Pin, PinOff, Plus, RefreshCw, Sheet, Table2, X } from "lucide-react";
 import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
-import { SHEET_STATUSES, type SheetStatus } from "../lib/order-map";
+import { SHEET_STATUSES, statusLabel, type SheetStatus } from "../lib/order-map";
 import { profitTone } from "../lib/profit";
 import { pieceFromOrderTotal } from "../lib/order-money";
 import { exportOrderSheet, loadOrderSheet } from "../lib/order-sheet-data.server";
@@ -288,8 +288,8 @@ function Cell({ row, col }: { row: { id: string; isManual: boolean; v: Record<st
     return (
       <select key={key} className="os-in" data-empty={!cur} defaultValue={cur} onChange={(e) => save(e.target.value)} aria-label={col.label}>
         {(col.kind === "select" || !cur) && <option value="">Select</option>}
-        {!opts.includes(cur) && cur && <option value={cur}>{cur}</option>}
-        {opts.map((o) => <option key={o} value={o}>{o}</option>)}
+        {!opts.includes(cur) && cur && <option value={cur}>{col.kind === "status" ? statusLabel(cur) : cur}</option>}
+        {opts.map((o) => <option key={o} value={o}>{col.kind === "status" ? statusLabel(o) : o}</option>)}
       </select>
     );
   }
@@ -392,7 +392,7 @@ export default function OrderSheet() {
   const cards: [string, number, string][] = [
     ["Total Orders", d.counts.total, ""],
     ["Delivered", d.counts.Delivered, "Delivered"],
-    ["Fulfilled", d.counts.Fulfilled, "Fulfilled"],
+    ["In-Transit", d.counts.Fulfilled, "Fulfilled"],
     ["Unfulfilled", d.counts.Unfulfilled, "Unfulfilled"],
     ["Cancelled", d.counts.Cancelled, "Cancelled"],
     ["RTO (Returns)", d.counts.RTO, "RTO"],
@@ -462,7 +462,7 @@ export default function OrderSheet() {
             {d.gsheet.lastError && <Banner tone="critical">{d.gsheet.lastError}</Banner>}
             {d.gsheet.mode === "script" && (
               <details style={{ margin: "0 0 10px" }}>
-                <summary>Update the Apps Script (needed once for the new Fulfilled counter in the sheet)</summary>
+                <summary>Update the Apps Script (needed once for the new In-Transit counter in the sheet)</summary>
                 <p className="o-muted" style={{ margin: "8px 0" }}>Open your sheet, <b>Extensions → Apps Script</b>, delete everything, paste this script, press <b>Ctrl+S</b>, then <b>Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy</b>. The link stays the same. Until then the sheet keeps working with the old counters.</p>
                 <textarea readOnly rows={5} value={d.script} spellCheck={false} onFocus={(e) => e.target.select()} style={{ width: "100%", fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12 }} />
               </details>
@@ -526,7 +526,7 @@ export default function OrderSheet() {
         {d.shopifyTotal !== null && d.shopifyTotal !== d.shopifyRows && !d.from && !d.to && !d.q ? (
           <b style={{ color: "#b8541a" }}>Shopify has {d.shopifyTotal.toLocaleString()} orders but this sheet has {d.shopifyRows.toLocaleString()}. {d.shopifyTotal > d.shopifyRows ? "Shopify only gives an app the last 60 days of orders unless its read_all_orders permission is granted to the app; or a sync is still running." : "Some orders were deleted in Shopify."}{" "}</b>
         ) : null}
-        These counters are Shopify orders only{d.handAdded ? ` (${d.handAdded.toLocaleString()} row${d.handAdded === 1 ? "" : "s"} added by hand ${d.handAdded === 1 ? "is" : "are"} not counted)` : ""}. Each order is in one status only. Delivered never includes RTO or Cancelled orders; RTO is set only after Delhivery&apos;s tracking (by the tracking id) confirms the parcel came back, and Cancelled holds only cancelled orders (Fulfilled = sent, not yet delivered).
+        These counters are Shopify orders only{d.handAdded ? ` (${d.handAdded.toLocaleString()} row${d.handAdded === 1 ? "" : "s"} added by hand ${d.handAdded === 1 ? "is" : "are"} not counted)` : ""}. Each order is in one status only. Delivered never includes RTO or Cancelled orders; RTO is set only after Delhivery&apos;s tracking (by the tracking id) confirms the parcel came back, and Cancelled holds only cancelled orders (In-Transit = sent, not yet delivered).
         {d.sync?.lastSyncAt && <> Last sync {when(d.sync.lastSyncAt)}.</>}
       </p>
 
@@ -538,7 +538,7 @@ export default function OrderSheet() {
           <div className="d-kpi"><div className="d-kpi-label">Total P/L</div><div className="d-kpi-value" style={{ color: d.delivery.profit < 0 ? "#d92b22" : d.delivery.profit > 0 ? "#1f7a3d" : undefined }}>{inr(d.delivery.profit)}</div></div>
         </div>
         <p className="o-muted os-note" style={{ margin: "8px 0 0" }}>
-          Total P/L = order value − landing price − freight charges, for the {d.delivery.pnlOrders.toLocaleString()} sent order{d.delivery.pnlOrders === 1 ? "" : "s"} (Delivered, Fulfilled and RTO) shown by the filters above.
+          Total P/L = order value − landing price − freight charges, for the {d.delivery.pnlOrders.toLocaleString()} sent order{d.delivery.pnlOrders === 1 ? "" : "s"} (Delivered, In-Transit and RTO) shown by the filters above.
           A returned (RTO) order brings no value back, only its freight is a loss.
           {d.delivery.pnlSkipped ? <> <b>{d.delivery.pnlSkipped.toLocaleString()} left out</b> because a number is missing{d.delivery.pnlNoLanding ? <>: {d.delivery.pnlNoLanding.toLocaleString()} without a landing price (fill the <Link to="/app/landing-sheet">Landing Sheet</Link>)</> : ""}{d.delivery.pnlNoFreight ? <>{d.delivery.pnlNoLanding ? "," : ":"} {d.delivery.pnlNoFreight.toLocaleString()} without a delivery charge yet</> : ""}.</> : ""}
         </p>
@@ -610,12 +610,12 @@ export default function OrderSheet() {
         }
       >
         <p className="o-muted os-note" style={{ margin: "0 0 10px" }}>
-          Orders are grouped by the date they were placed. The status is each order&apos;s status right now, and every order is in exactly one of Delivered, Fulfilled (sent, not yet delivered), Unfulfilled, Cancelled or RTO, so each row adds up to its total.{d.kind === "week" ? " Weeks run Monday to Sunday." : ""} Click a row to list just those orders.
+          Orders are grouped by the date they were placed. The status is each order&apos;s status right now, and every order is in exactly one of Delivered, In-Transit (sent, not yet delivered), Unfulfilled, Cancelled or RTO, so each row adds up to its total.{d.kind === "week" ? " Weeks run Monday to Sunday." : ""} Click a row to list just those orders.
         </p>
         <div className="os-scroll">
           <table className="os-periods">
             <thead>
-              <tr><th>{d.kind === "day" ? "Day" : d.kind === "week" ? "Week" : d.kind === "month" ? "Month" : "Year"}</th><th>Total Orders</th><th>Delivered</th><th>Fulfilled</th><th>Unfulfilled</th><th>Cancelled</th><th>RTO</th></tr>
+              <tr><th>{d.kind === "day" ? "Day" : d.kind === "week" ? "Week" : d.kind === "month" ? "Month" : "Year"}</th><th>Total Orders</th><th>Delivered</th><th>In-Transit</th><th>Unfulfilled</th><th>Cancelled</th><th>RTO</th></tr>
             </thead>
             <tbody>
               {d.periods.map((r) => {
@@ -657,7 +657,7 @@ export default function OrderSheet() {
           {(d.q || d.status || d.from || d.to) && <Link to={link({ q: "", status: "", from: "", to: "", page: "1" })}>Clear</Link>}
         </Form>
         <div className="os-legend">
-          {SHEET_STATUSES.map((s) => <span key={s}><i className={`st-${s}`} />{s}</span>)}
+          {SHEET_STATUSES.map((s) => <span key={s}><i className={`st-${s}`} />{statusLabel(s)}</span>)}
         </div>
       </div>
       <div className="o-row os-presets" role="group" aria-label="Order date shortcuts">

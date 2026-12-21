@@ -35,6 +35,7 @@ test("Order Update page: one row per item, order-level cells on the first row on
   assert.equal((html.match(/os-row st-Fulfilled os-sub/g) ?? []).length, 1, "the second item of #PG1 is a sub row");
   assert.ok(html.includes("pl-profit") && html.includes("pl-loss"), "profit cell green, RTO loss cell red");
   assert.ok(html.includes(">+2,298<") && html.includes(">-80<"), "signed profit / loss: 11398-9000-100 and the RTO delivery charge");
+  assert.ok(overview.includes(">In-Transit<") && !overview.includes(">Fulfilled<"), "the stored status Fulfilled is shown as In-Transit");
   assert.ok(overview.includes("c-Fulfilled"), "the counters table has a Fulfilled column");
   assert.ok(!overview.includes(`aria-label="Order calling sheet"`) && !html.includes("Counters by"), "the sheet and the counters are on separate tabs");
   assert.ok(html.indexOf(">Order ID<") < html.indexOf(">Call Date<"), "Order ID is the first column");

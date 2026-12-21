@@ -18,6 +18,16 @@ export type SheetStatus = "Cancelled" | "RTO" | "Delivered" | "Fulfilled" | "Unf
 /** The buckets used by the dashboard counters. Each order falls in exactly one status. */
 export const SHEET_STATUSES: SheetStatus[] = ["Unfulfilled", "Fulfilled", "Delivered", "Cancelled", "RTO"];
 
+/** The name people see. The stored status stays "Fulfilled" (sent, not yet delivered); it is shown as "In-Transit". */
+export const statusLabel = (s: string): string => (s === "Fulfilled" ? "In-Transit" : s);
+
+/** A remark for display: "Fulfilled · Out for Delivery" -> "In-Transit · Out for Delivery"; "Fulfilled · In transit" -> "In-Transit" (not said twice). */
+export function remarkLabel(r: string | null | undefined): string {
+  const t = String(r ?? "");
+  if (!/^Fulfilled/.test(t)) return t;
+  return t.replace(/^Fulfilled/, "In-Transit").replace(/^In-Transit · in[ -]?transit$/i, "In-Transit");
+}
+
 const human = (s: string) => s.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 /**

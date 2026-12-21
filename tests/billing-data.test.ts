@@ -149,15 +149,15 @@ test("fetching: more than 100 ids are cut off and the rest is listed", async () 
   assert.equal(r.missing.length, MAX_BILLING_ORDERS);
 });
 
-test("billing status tag: Cancelled, RTO, Delivered, Fulfilled or Unfulfilled, the same as the Order Update sheet", () => {
+test("billing status tag: Cancelled, RTO, Delivered, In-Transit or Unfulfilled, the same as the Order Update sheet", () => {
   const status = (over: Record<string, unknown>) => orderToRows(order("#S1", over))[0].status;
   assert.equal(status({}), "Unfulfilled", "nothing sent yet");
-  assert.equal(status({ displayFulfillmentStatus: "FULFILLED", fulfillments: [{ displayStatus: "IN_TRANSIT", deliveredAt: null }] }), "Fulfilled", "sent, not yet delivered");
+  assert.equal(status({ displayFulfillmentStatus: "FULFILLED", fulfillments: [{ displayStatus: "IN_TRANSIT", deliveredAt: null }] }), "In-Transit", "sent, not yet delivered (stored as Fulfilled, shown as In-Transit)");
   assert.equal(status({ displayFulfillmentStatus: "FULFILLED", fulfillments: [{ displayStatus: "DELIVERED", deliveredAt: "2026-11-14T10:00:00Z" }] }), "Delivered");
   assert.equal(status({ cancelledAt: "2026-11-13T10:00:00Z" }), "Cancelled");
   assert.equal(status({ cancelledAt: "2026-11-13T10:00:00Z", tags: ["RTO"] }), "Cancelled", "a cancelled order is Cancelled");
-  assert.equal(status({ tags: ["RTO"], displayFulfillmentStatus: "FULFILLED" }), "Fulfilled", "an RTO tag is not proof: RTO is only set after Delhivery tracking confirms it");
-  assert.equal(status({ returnStatus: "RETURNED", displayFulfillmentStatus: "FULFILLED" }), "Fulfilled", "Shopify's customer-return status is not an RTO either");
+  assert.equal(status({ tags: ["RTO"], displayFulfillmentStatus: "FULFILLED" }), "In-Transit", "an RTO tag is not proof: RTO is only set after Delhivery tracking confirms it");
+  assert.equal(status({ returnStatus: "RETURNED", displayFulfillmentStatus: "FULFILLED" }), "In-Transit", "Shopify's customer-return status is not an RTO either");
   assert.equal(orderToRows(order("#S2", { cancelledAt: "2026-11-13T10:00:00Z" })).every((r) => r.status === "Cancelled"), true, "every item row of the order carries the status");
   assert.equal(BILLING_COLUMNS[1].key, "status", "Status is the 2nd column, next to the order id");
   assert.ok(billingCsv(orderToRows(order("#S3", { cancelledAt: "2026-11-13T10:00:00Z" }))).split("\r\n")[1].split(",")[1] === "Cancelled", "and it is in the CSV");

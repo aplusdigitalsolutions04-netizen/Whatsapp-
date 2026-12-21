@@ -1,7 +1,7 @@
 // Pure helpers for the Google Sheet mirror (no network, no database): easy to test.
 import { istDay } from "./ist-day.ts";
 import { rollingWindows, type OrderLite } from "./order-periods.ts";
-import { parseItems } from "./order-map.ts";
+import { parseItems, remarkLabel, statusLabel } from "./order-map.ts";
 import { deliveryCharge, hasTracking, type RtoMode } from "./delhivery.ts";
 import { profitLoss } from "./profit.ts";
 
@@ -58,7 +58,7 @@ export const sheetRowCount = (r: SheetRow) => itemsOf(r).length;
 export function rowToValues(r: SheetRow, index = 0, rtoMode: RtoMode = "sum"): (string | number)[] {
   const it = itemsOf(r)[index] ?? itemsOf(r)[0];
   const itemCells = [it.unitPrice ?? "", index + 1] as const; // Unit Price (AD), Item No. (AE)
-  const remarks = r.isManual ? r.status : text(r.remarks);
+  const remarks = r.isManual ? statusLabel(r.status) : remarkLabel(r.remarks);
   if (index > 0) {
     const sub: (string | number)[] = Array(SHEET_HEADERS.length).fill("");
     sub[2] = text(r.orderName);
@@ -118,10 +118,10 @@ export const PROFIT_TEXT_COLOR = { profit: "#14602A", loss: "#9A2417" } as const
 export const HEADER_ROW = 4;
 export const FIRST_DATA_ROW = 5;
 
-export const COUNTER_LABELS = ["Total Orders", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO (Returns)"] as const;
+export const COUNTER_LABELS = ["Total Orders", "Delivered", "In-Transit", "Unfulfilled", "Cancelled", "RTO (Returns)"] as const;
 
 /**
- * Live formulas for the six counters (cells A2:F2). Fulfilled = sent, not yet delivered, so Delivered + Fulfilled + Unfulfilled + Cancelled + RTO adds up to Total. They read the Remarks column, but only on the first row of each order
+ * Live formulas for the six counters (cells A2:F2). In-Transit = sent, not yet delivered, so Delivered + In-Transit + Unfulfilled + Cancelled + RTO adds up to Total. They read the Remarks column, but only on the first row of each order
  * (Item No. = 1), so an order with three items is counted once.
  */
 export function counterFormulas(): string[] {
@@ -131,7 +131,7 @@ export function counterFormulas(): string[] {
   return [
     `=COUNTIF(${n},1)`,
     `=${c("Delivered*")}`,
-    `=${c("Fulfilled*")}`,
+    `=${c("In-Transit*")}`,
     `=${c("Unfulfilled*")}+${c("Partially*")}+${c("On hold*")}+${c("Scheduled*")}`,
     `=${c("Cancelled*")}`,
     `=${c("RTO*")}`,
@@ -145,7 +145,7 @@ export const COUNTER_COLORS = ["#EDE5D8", "#DCECF5", "#E4F2E1", "#FDEED6", "#F7D
 export const WEEKLY_WEEKS = 4;
 export const WEEKLY_FIRST_COL = 8; // H
 export const WEEKLY_COLS_PER_WEEK = 6;
-export const WEEK_NAMES = ["Total", "Delivered", "Fulfilled", "Unfulfilled", "Cancelled", "RTO"] as const;
+export const WEEK_NAMES = ["Total", "Delivered", "In-Transit", "Unfulfilled", "Cancelled", "RTO"] as const;
 
 export type WeeklyCell = { label: string; counts: [number, number, number, number, number, number] };
 
@@ -244,7 +244,7 @@ export function appsScriptCode(token: string): string {
     "function addColours(sh, cols) {",
     "  var range = sh.getRange(5, 1, Math.max(sh.getMaxRows() - 4, 1), cols);",
     "  var defs = [['^Cancelled', '#F7D9D5'], ['^RTO', '#FF6A5A'], ['^Delivered', '#DCECF5'],",
-    "              ['^Fulfilled', '#E4F2E1'], ['^(Unfulfilled|Partially|On hold|Scheduled)', '#FDEED6']];",
+    "              ['^(In-Transit|Fulfilled)', '#E4F2E1'], ['^(Unfulfilled|Partially|On hold|Scheduled)', '#FDEED6']];",
     "  var rules = defs.map(function (x) {",
     "    return SpreadsheetApp.newConditionalFormatRule()",
     "      .whenFormulaSatisfied('=REGEXMATCH($W5,\"' + x[0] + '\")').setBackground(x[1]).setRanges([range]).build();",

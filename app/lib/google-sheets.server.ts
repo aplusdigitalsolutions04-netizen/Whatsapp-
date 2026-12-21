@@ -118,7 +118,7 @@ async function ensureTabs(token: string, id: string) {
 /** One-time look and feel: counter cards, header style, frozen rows, status colours that follow the Remarks column. */
 async function format(token: string, id: string, dataId: number, oldRules: number) {
   const rules: [string, string][] = [
-    ["^Cancelled", "#F7D9D5"], ["^RTO", "#FF6A5A"], ["^Delivered", "#DCECF5"], ["^Fulfilled", "#E4F2E1"],
+    ["^Cancelled", "#F7D9D5"], ["^RTO", "#FF6A5A"], ["^Delivered", "#DCECF5"], ["^(In-Transit|Fulfilled)", "#E4F2E1"],
     ["^(Unfulfilled|Partially|On hold|Scheduled)", "#FDEED6"],
   ];
   const range = { sheetId: dataId, startRowIndex: FIRST_DATA_ROW - 1, startColumnIndex: 0, endColumnIndex: SHEET_HEADERS.length };
