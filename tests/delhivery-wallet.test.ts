@@ -222,3 +222,14 @@ test("a returned parcel with its wallet total is not estimated again", async () 
   assert.equal(out.updated + out.failed + out.skipped, 0);
   assert.equal(calls.length, 0);
 });
+
+test("the Google Sheet gets the wallet total in Delivery Charges (RTO order: one number, RTO Charges blank)", async () => {
+  const { sheetRows }: any = await import("../app/lib/google-sheet-format.ts");
+  const ctx = { parcels: new Map(), prices: new Map() };
+  const base: any = { id: "g1", status: "RTO", isManual: false, trackingNo: "67938110000321", awb: "67938110000321", freightForward: 100, freightRto: 90, billedForward: 129.59, billedRto: 0, billedSource: "wallet", deliveryCharges: null, shippingCharge: 0, landingPrice: null, orderName: "#G1" };
+  for (const mode of ["sum", "replace"] as const) {
+    const [r] = sheetRows(applyMoney(base, ctx), mode);
+    assert.ok(r.includes(129.59), `Delivery Charges is 129.59 (${mode})`);
+    assert.ok(!r.includes(90) && !r.includes(219.59) && !r.includes(190), "no estimate and no double count");
+  }
+});

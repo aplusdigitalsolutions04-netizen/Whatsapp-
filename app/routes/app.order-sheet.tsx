@@ -16,7 +16,7 @@ import { appsScriptCode, isScriptUrl, parseServiceAccount, spreadsheetIdFrom } f
 import { callScript, prepareSheet, pushOrders, scheduleSheetPush, scriptToken } from "../lib/google-sheets.server";
 import { runSync } from "../lib/order-sync.server";
 import { delhiveryStatus, freightPending, requestFreightNow, resetFreight } from "../lib/delhivery.server";
-import { billingApiStatus, importBillCsv, importWalletReport, type WalletImport } from "../lib/delhivery-bill.server";
+import { importWalletReport, type WalletImport } from "../lib/delhivery-bill.server";
 import { useAutoRefresh } from "../components/useAutoRefresh";
 import { Badge, Banner, Card, Page } from "../components/ui";
 import { ProgressBar } from "../components/ProgressBar";
@@ -71,7 +71,7 @@ const ITEM_COLS = new Set(["orderName", "productName", "qty", "unitPrice"]);
 const DC_TITLE: Record<string, string> = {
   manual: "Typed by you. Clear the box to use Delhivery's charge again.",
   delhivery: "Delhivery freight (automatic): forward, plus the return trip for an RTO order. Type a number to replace it.",
-  bill: "The real Delhivery charge (from your invoice or wallet report). Type a number to replace it.",
+  bill: "The real Delhivery charge (from your wallet report). Type a number to replace it.",
   "bill-pending": "The charge Delhivery booked at pickup. The parcel is not delivered yet and Delhivery changes the charge if its weight differs, so upload the wallet report again later. Type a number to replace it.",
   shopify: "No Delhivery charge yet: this is the shipping line the customer paid in Shopify. Type a number or fetch Delhivery charges.",
 };
@@ -80,7 +80,7 @@ const NUM_FIELDS = new Set(["amount", "deliveryCharges", "landingPrice", "qty"])
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const data = await loadOrderSheet(session.shop, new URL(request.url));
-  const delhivery = { ...delhiveryStatus(), pending: await freightPending(session.shop).catch(() => 0), billing: billingApiStatus() };
+  const delhivery = { ...delhiveryStatus(), pending: await freightPending(session.shop).catch(() => 0) };
   return { ...data, delhivery, script: appsScriptCode(scriptToken(session.shop)), tasks: [getTask(session.shop, "sync"), getTask(session.shop, "sheet")].filter((t): t is NonNullable<typeof t> => t !== null) };
 };
 
@@ -132,11 +132,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (intent === "gs-disconnect") {
     await prisma.googleSheetConfig.deleteMany({ where: { shop } });
     return { ok: true, message: "Google Sheet disconnected. Your sheet keeps its last data; nothing more is sent." };
-  }
-  if (intent === "bill-csv") {
-    const r = await importBillCsv(shop, String(form.get("text") ?? ""));
-    if (!r.ok) return { ok: false, message: r.problems[0] ?? "No parcel of this file matched an order of this store.", bill: r };
-    return { ok: true, message: `Real Delhivery charges saved for ${r.matched.toLocaleString()} parcel${r.matched === 1 ? "" : "s"} (${r.orders.toLocaleString()} orders).`, bill: r };
   }
   if (intent === "wallet-report") {
     const file = form.get("file");
@@ -239,7 +234,7 @@ const money = (n: number | string | null) => (n == null || n === "" ? "" : Numbe
 /** +1,250 / -80: a profit shows a plus, a loss a minus. Empty when it cannot be worked out. */
 const signed = (n: number | string | null) => (n == null || n === "" ? "" : `${Number(n) > 0 ? "+" : ""}${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
 
-const inr = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const rupees = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 
 /** Uploads the Delhivery wallet report (.xlsx): the real charge of each parcel = what Delhivery took minus what it gave back. */
 function WalletUpload() {
@@ -275,46 +270,9 @@ function WalletUpload() {
           {r.message}
           {w && w.pending ? <> {w.pending.toLocaleString()} of them are not delivered yet and still show the pickup charge, which Delhivery changes if the weight differs: upload the report again later.</> : null}
           {w && w.unmatched.length ? <> {w.unmatched.length.toLocaleString()} AWB{w.unmatched.length === 1 ? "" : "s"} of the report have no order here: {w.unmatched.slice(0, 6).join(", ")}{w.unmatched.length > 6 ? "…" : ""}.</> : null}
-          {w && w.other.rows ? <> Not added to any order: {w.other.rows} row{w.other.rows === 1 ? "" : "s"} without a parcel tracking id (NDR fees, bulk bills), net ₹{inr(w.other.net)}.</> : null}
-          {w && w.claimsTotal ? <> Lost-parcel claims paid back: ₹{inr(w.claimsTotal)} (not counted as a delivery charge).</> : null}
+          {w && w.other.rows ? <> Not added to any order: {w.other.rows} row{w.other.rows === 1 ? "" : "s"} without a parcel tracking id (NDR fees, bulk bills), net ₹{rupees(w.other.net)}.</> : null}
+          {w && w.claimsTotal ? <> Lost-parcel claims paid back: ₹{rupees(w.claimsTotal)} (not counted as a delivery charge).</> : null}
           {w && w.ok && w.problems.length ? <> {w.problems[0]}</> : null}
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** Uploads an invoice CSV from Delhivery: the real charge of each parcel replaces the estimate. */
-function BillUpload() {
-  const f = useFetcher<{ ok: boolean; message: string; bill?: { awbs: number; matched: number; orders: number; unmatched: string[]; skippedRows: number; problems: string[] } }>();
-  const r = f.data;
-  return (
-    <div style={{ marginTop: 12 }}>
-      <div className="o-row" style={{ gap: 10, flexWrap: "wrap" }}>
-        <label className="os-chip" style={{ cursor: "pointer" }}>
-          Upload Delhivery invoice CSV
-          <input
-            type="file"
-            accept=".csv,text/csv"
-            style={{ display: "none" }}
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (!file) return;
-              if (file.size > 15_000_000) return window.alert("This file is too big (over 15 MB). Split it by month.");
-              f.submit({ intent: "bill-csv", text: await file.text() }, { method: "post" });
-            }}
-          />
-        </label>
-        {f.state !== "idle" && <span className="o-muted">Reading the file…</span>}
-        <span className="o-muted">Columns: <b>AWB</b>, <b>Forward Charge</b>, <b>RTO Charge</b> (or AWB, Charge Type, Amount). One row per parcel; the same AWB on several rows is added up.</span>
-      </div>
-      {r && f.state === "idle" && (
-        <p className="os-note" style={{ margin: "8px 0 0", color: r.ok ? "#1f7a3d" : "#d92b22" }}>
-          {r.message}
-          {r.bill && r.bill.unmatched.length ? <> {r.bill.unmatched.length.toLocaleString()} AWB{r.bill.unmatched.length === 1 ? "" : "s"} of the file have no order here: {r.bill.unmatched.slice(0, 8).join(", ")}{r.bill.unmatched.length > 8 ? "…" : ""}.</> : null}
-          {r.bill && r.bill.skippedRows ? <> {r.bill.skippedRows} row{r.bill.skippedRows === 1 ? "" : "s"} skipped (no AWB or no amount).</> : null}
-          {r.bill && r.bill.problems.length && r.ok ? <> {r.bill.problems[0]}</> : null}
         </p>
       )}
     </div>
@@ -644,14 +602,6 @@ export default function OrderSheet() {
           </div>
         )}
         <WalletUpload />
-        <BillUpload />
-        {d.delhivery.billing && !d.delhivery.billing.configured ? (
-          <p className="o-muted os-note" style={{ margin: "8px 0 0" }}>
-            Delhivery billing API (real charge of each parcel, automatic): not set up. If Delhivery gave you one, add in the server environment <b>DELHIVERY_BILLING_URL</b> (with {"{awb}"} where the tracking number goes), <b>DELHIVERY_BILLING_FORWARD_PATH</b> (where the amount is in its JSON answer), optional <b>DELHIVERY_BILLING_RTO_PATH</b> and <b>DELHIVERY_BILLING_TOKEN</b>, then restart the app.
-          </p>
-        ) : d.delhivery.billing ? (
-          <p className="o-muted os-note" style={{ margin: "8px 0 0" }}>Delhivery billing API is connected: delivered and returned parcels get their real charge by themselves (a parcel is asked once a day until Delhivery has its bill).</p>
-        ) : null}
       </Card>
 
       <Card
