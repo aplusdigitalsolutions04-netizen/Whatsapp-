@@ -474,7 +474,7 @@ export default function OrderSheet() {
             {d.gsheet.lastError && <Banner tone="critical">{d.gsheet.lastError}</Banner>}
             {d.gsheet.mode === "script" && (
               <details style={{ margin: "0 0 10px" }}>
-                <summary>Update the Apps Script (needed once for the new In-Transit counter in the sheet)</summary>
+                <summary>Update the Apps Script (needed once, so the sheet counters show exactly the numbers of this page)</summary>
                 <p className="o-muted" style={{ margin: "8px 0" }}>Open your sheet, <b>Extensions → Apps Script</b>, delete everything, paste this script, press <b>Ctrl+S</b>, then <b>Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy</b>. The link stays the same. Until then the sheet keeps working with the old counters.</p>
                 <textarea readOnly rows={5} value={d.script} spellCheck={false} onFocus={(e) => e.target.select()} style={{ width: "100%", fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12 }} />
               </details>

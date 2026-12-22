@@ -214,7 +214,7 @@ export function appsScriptCode(token: string): string {
     "    var sh = ss.getSheetByName(d.tab) || ss.insertSheet(d.tab);",
     "    var cols = d.headers.length;",
     "",
-    "    // Counters on top (live formulas over the Remarks column)",
+    "    // Counters on top: the app sends the numbers (the formulas over the Remarks column are only the fallback)",
     "    sh.getRange(1, 1, 3, cols).breakApart();",
     "    sh.getRange(1, 1, 3, cols).clear();",
     "    sh.getRange(1, 1, 1, LABELS.length).setValues([LABELS]).setFontWeight('bold').setFontSize(10).setFontColor('#66584C');",

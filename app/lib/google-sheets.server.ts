@@ -237,7 +237,7 @@ export async function pushOrders(shop: string): Promise<number | null> {
 
     const sid = cfg.spreadsheetId;
     const enc = encodeURIComponent;
-    // Counters (live formulas) on top, header in row 4, orders from row 5.
+    // Counters on top (numbers, the same as the page), header in row 4, orders from row 5.
     await api(token, `${sid}/values/${enc(`'${TAB}'!A1:F2`)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: [[...COUNTER_LABELS], statusCounters(rows)] } });
     await api(token, `${sid}/values/${enc(`'${TAB}'!A3:AG3`)}:clear`, { method: "POST", body: {} });
     await api(token, `${sid}/values/${enc(`'${TAB}'!G1:G2`)}:clear`, { method: "POST", body: {} }); // the gap column (the old layout had a counter there)
