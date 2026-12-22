@@ -30,7 +30,7 @@ export type SheetRow = {
   altMobile: string | null; altMobileShopify: string | null; fullAddress: string | null; landmark: string | null;
   city: string | null; state: string | null; pinCode: string | null; addressConfirmed: string | null; codConfirmed: string | null;
   deliveryAvailable: string | null; customerWants: string | null; callStatus: string | null; finalDecision: string | null;
-  remarks: string | null; status: string; isManual: boolean; employeeRemark: string | null;
+  remarks: string | null; manualRemark?: string | null; status: string; isManual: boolean; employeeRemark: string | null;
   dispatchDate: Date | null; dispatchDateShopify: Date | null; awb: string | null; trackingNo: string | null; trackingNos?: string | null;
   deliveryCharges: number | null; shippingCharge: number | null; landingPrice?: number | null;
   /** Delhivery freight (see lib/delhivery.ts): the shipment to the customer, and the return trip of an RTO order. */
@@ -58,7 +58,8 @@ export const sheetRowCount = (r: SheetRow) => itemsOf(r).length;
 export function rowToValues(r: SheetRow, index = 0, rtoMode: RtoMode = "sum"): (string | number)[] {
   const it = itemsOf(r)[index] ?? itemsOf(r)[0];
   const itemCells = [it.unitPrice ?? "", index + 1] as const; // Unit Price (AD), Item No. (AE)
-  const remarks = r.isManual ? statusLabel(r.status) : sheetRemarks(r.status, r.remarks);
+  const remarks = r.manualRemark ? `${statusLabel(r.status)} · ✎ ${r.manualRemark}` // typed by a person: the status stays in front (row colour), ✎ marks it
+    : r.isManual ? statusLabel(r.status) : sheetRemarks(r.status, r.remarks);
   if (index > 0) {
     const sub: (string | number)[] = Array(SHEET_HEADERS.length).fill("");
     sub[2] = text(r.orderName);

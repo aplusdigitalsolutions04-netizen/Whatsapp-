@@ -1,5 +1,5 @@
 import prisma from "../db.server.ts";
-import { parseItems, sheetRemarks, SHEET_STATUSES, type SheetStatus } from "./order-map.ts";
+import { parseItems, sheetRemarks, statusLabel, SHEET_STATUSES, type SheetStatus } from "./order-map.ts";
 import { addPeriod, bucketOrders, dayParam, earliestStart, parseDay, PERIOD_COUNT, PERIOD_KINDS, type PeriodKind } from "./order-periods.ts";
 import { statusCounts } from "./order-store.server.ts";
 import { profitLoss } from "./profit.ts";
@@ -121,7 +121,7 @@ function parseSheetUrl(shop: string, url: URL) {
   // an optional date range (set by clicking a period below): orders placed from the first day to the end of the last day
   if (from || to) base.orderDate = { ...(from ? { gte: from } : {}), ...(to ? { lt: addPeriod(to, "day") } : {}) };
   if (q) {
-    base.OR = ["orderName", "customerName", "primaryMobile", "altMobile", "productName", "awb", "trackingNo", "trackingNos", "employeeName", "city"].map((f) => ({ [f]: { contains: q } }));
+    base.OR = ["orderName", "customerName", "primaryMobile", "altMobile", "productName", "awb", "trackingNo", "trackingNos", "employeeName", "city", "manualRemark", "employeeRemark"].map((f) => ({ [f]: { contains: q } }));
   }
   const where = status ? { ...base, status } : base;
   return { q, status, page, kind, from, to, tab, base, where };
@@ -135,7 +135,9 @@ export async function exportOrderSheet(shop: string, url: URL, scope: "all" | "p
   const total = await prisma.orderSheet.count({ where });
   const rows = await prisma.orderSheet.findMany({ where, orderBy, take: scope === "page" ? PAGE_SIZE : EXPORT_MAX, skip: scope === "page" ? (page - 1) * PAGE_SIZE : 0 });
   const ctx = await loadMoneyCtx(shop);
-  return { total, truncated: scope === "all" && total > EXPORT_MAX, rows: rows.map((r) => toSheetRow(r, ctx)) };
+  // the ✎ of a remark typed by hand is part of the downloaded file too
+  const list = rows.map((r) => toSheetRow(r, ctx)).map((r) => (r.v.remarkManual ? { ...r, v: { ...r.v, remarks: `✎ ${r.v.remarks}` } } : r));
+  return { total, truncated: scope === "all" && total > EXPORT_MAX, rows: list };
 }
 
 /** Everything the Order Update page needs: rows, counters, the counters by period, filters. */
@@ -210,11 +212,11 @@ function toSheetRow(row: Awaited<ReturnType<typeof prisma.orderSheet.findMany>>[
         productName: r.productName, qty: r.qty, amount: r.amount, paymentType: r.paymentType, primaryMobile: r.primaryMobile,
         altMobile: r.altMobile ?? r.altMobileShopify, fullAddress: r.fullAddress, landmark: r.landmark, city: r.city, state: r.state, pinCode: r.pinCode,
         addressConfirmed: r.addressConfirmed, codConfirmed: r.codConfirmed, deliveryAvailable: r.deliveryAvailable, customerWants: r.customerWants,
-        callStatus: r.callStatus, finalDecision: r.finalDecision, remarks: r.isManual ? r.status : sheetRemarks(r.status, r.remarks), employeeRemark: r.employeeRemark,
+        callStatus: r.callStatus, finalDecision: r.finalDecision, remarks: r.manualRemark ?? (r.isManual ? statusLabel(r.status) : sheetRemarks(r.status, r.remarks)), remarkManual: r.manualRemark ? "1" : "", employeeRemark: r.employeeRemark,
         dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify), awb: r.awb ?? r.trackingNos ?? r.trackingNo,
         // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
         deliveryCharges: dc.value,
-        deliverySource: r.chargeBilled && dc.source === "delhivery" ? (r.chargePending ? "bill-pending" : "bill") : dc.source,
+        deliverySource: r.chargeBilled && dc.source === "delhivery" ? (r.chargePending ? "bill-pending" : r.billedSource === "indiapost" ? "indiapost" : "bill") : dc.source,
         freightRto: hasTracking(r) ? r.freightRto : null, freightNote: hasTracking(r) ? r.freightNote : null,
         landingPrice: r.landingPrice,
         landingFrom: r.landingFrom,

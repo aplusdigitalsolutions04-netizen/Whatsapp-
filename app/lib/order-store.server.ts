@@ -2,7 +2,14 @@ import prisma from "../db.server.ts";
 import { delhiveryConfig } from "./delhivery.ts";
 import { SHEET_STATUSES, type MappedOrder, type SheetStatus } from "./order-map.ts";
 
-type Known = { courierRto: boolean; courierStatus: string | null; courierCheckedAt: Date | null } | null;
+/** What an India Post report stored on an order: dropped when the order gets another tracking id (it was about the old parcel). */
+export const NO_INDIAPOST = {
+  courierSource: null, courierStatus: null, courierRto: false, courierCheckedAt: null,
+  billedForward: null, billedRto: null, billedAt: null, billedCheckedAt: null, billedSource: null,
+};
+const trackingOf = (r: { trackingNo?: string | null; trackingNos?: string | null }) => String(r.trackingNos ?? r.trackingNo ?? "").replace(/[\s,;]+/g, "").toUpperCase();
+
+type Known = { courierRto: boolean; courierStatus: string | null; courierCheckedAt: Date | null; courierSource?: string | null } | null;
 
 /**
  * The status an order really has, given what the courier's own tracking said (see processTrackingQueue in delhivery.server.ts).
@@ -14,6 +21,10 @@ type Known = { courierRto: boolean; courierStatus: string | null; courierChecked
  */
 export function applyCourier<T extends { status: SheetStatus; remarks: string; trackingCompany: string | null }>(data: T, known: Known, env: Record<string, string | undefined> = process.env): T {
   if (known?.courierRto) return { ...data, status: "RTO", remarks: `RTO (${known.courierStatus ?? "Delhivery"})` };
+  // India Post's uploaded report is the courier's word for its parcels: a Shopify sync does not undo it
+  if (known?.courierSource === "indiapost" && known.courierStatus && data.status !== "Cancelled") {
+    return known.courierStatus === "Delivered" ? { ...data, status: "Delivered", remarks: "Delivered" } : { ...data, status: "Fulfilled", remarks: `Fulfilled · ${known.courierStatus}` };
+  }
   if (!delhiveryConfig(env).ok || !/delhivery/i.test(data.trackingCompany ?? "")) return data;
   if (known?.courierStatus === "Delivered" && (data.status === "Delivered" || data.status === "Fulfilled")) return { ...data, status: "Delivered", remarks: "Delivered" };
   const unknownToDelhivery = !!known?.courierCheckedAt && !known.courierStatus;
@@ -40,8 +51,14 @@ export async function upsertOrder(shop: string, m: MappedOrder): Promise<"create
   } catch (e) {
     if ((e as { code?: string }).code !== "P2002") throw e; // anything but "already exists" is a real failure
   }
-  const known = await prisma.orderSheet.findUnique({ where: { shop_shopifyOrderId: { shop, shopifyOrderId } }, select: { courierRto: true, courierStatus: true, courierCheckedAt: true } });
-  const r = await prisma.orderSheet.updateMany({ where: { shop, shopifyOrderId, ...stale }, data: { ...applyCourier(fields, known), syncedAt: new Date() } });
+  const known = await prisma.orderSheet.findUnique({ where: { shop_shopifyOrderId: { shop, shopifyOrderId } }, select: { courierRto: true, courierStatus: true, courierCheckedAt: true, courierSource: true, awb: true, trackingNo: true, trackingNos: true } });
+  const r = await prisma.orderSheet.updateMany({ where: { shop, shopifyOrderId, ...stale }, data: {
+    // re-shipped with another tracking id (and no AWB typed by hand that would still point to the old parcel): India Post's word no longer applies
+    ...(known?.courierSource === "indiapost" && !known.awb && trackingOf(known) !== trackingOf(fields)
+      ? { ...NO_INDIAPOST, ...applyCourier(fields, null) }
+      : applyCourier(fields, known)),
+    syncedAt: new Date(),
+  } });
   return r.count ? "updated" : "skipped";
 }
 

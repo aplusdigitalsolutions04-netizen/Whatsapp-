@@ -262,6 +262,7 @@ function trackDueWhere(now: Date) {
   return {
     isManual: false,
     courierRto: false,
+    courierSource: null, // parcels an India Post report speaks for are not asked from Delhivery
     status: { in: ["Fulfilled", "Delivered", "Cancelled"] },
     AND: [
       { OR: [{ trackingCompany: { contains: "delhivery" } }, { awb: { not: null } }] },

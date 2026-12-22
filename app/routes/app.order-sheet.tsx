@@ -17,6 +17,8 @@ import { callScript, prepareSheet, pushOrders, scheduleSheetPush, scriptToken } 
 import { runSync } from "../lib/order-sync.server";
 import { delhiveryStatus, freightPending, requestFreightNow, resetFreight } from "../lib/delhivery.server";
 import { importWalletReport, type WalletImport } from "../lib/delhivery-bill.server";
+import { NO_INDIAPOST } from "../lib/order-store.server";
+import { importIndiaPostReport, type IndiaPostImport } from "../lib/indiapost.server";
 import { useAutoRefresh } from "../components/useAutoRefresh";
 import { Badge, Banner, Card, Page } from "../components/ui";
 import { ProgressBar } from "../components/ProgressBar";
@@ -27,7 +29,7 @@ const CALL_STATUS = ["Connected", "Not Picked", "Busy", "Switched Off", "Wrong N
 const FINAL = ["Confirmed", "Cancelled", "On Hold", "Reschedule", "Pending"];
 
 // Columns live in the exact order requested. `kind` drives the editor; `src` says who owns the value.
-type Col = { key: string; label: string; kind: "text" | "date" | "number" | "select" | "readonly" | "status"; opts?: string[]; src: "manual" | "shopify"; w?: number };
+type Col = { key: string; label: string; kind: "text" | "date" | "number" | "select" | "readonly" | "remark"; opts?: string[]; src: "manual" | "shopify"; w?: number };
 const COLS: Col[] = [
   { key: "orderName", label: "Order ID", kind: "text", src: "shopify", w: 90 },
   { key: "callDate", label: "Call Date", kind: "date", src: "manual", w: 118 },
@@ -52,7 +54,7 @@ const COLS: Col[] = [
   { key: "customerWants", label: "Customer Wants Order", kind: "select", opts: YESNO, src: "manual", w: 130 },
   { key: "callStatus", label: "Call Status", kind: "select", opts: CALL_STATUS, src: "manual", w: 130 },
   { key: "finalDecision", label: "Final Decision", kind: "select", opts: FINAL, src: "manual", w: 120 },
-  { key: "remarks", label: "Remarks", kind: "status", src: "shopify", w: 190 },
+  { key: "remarks", label: "Remarks", kind: "remark", src: "shopify", w: 250 },
   { key: "employeeRemark", label: "Employee Remark", kind: "text", src: "manual", w: 220 },
   { key: "dispatchDate", label: "Dispatch Date", kind: "date", src: "manual", w: 118 },
   { key: "awb", label: "AWB/Tracking No.", kind: "text", src: "manual", w: 150 },
@@ -72,6 +74,7 @@ const DC_TITLE: Record<string, string> = {
   manual: "Typed by you. Clear the box to use Delhivery's charge again.",
   delhivery: "Delhivery freight (automatic): forward, plus the return trip for an RTO order. Type a number to replace it.",
   bill: "The real Delhivery charge (from your wallet report). Type a number to replace it.",
+  indiapost: "India Post tariff (from your India Post report). Type a number to replace it.",
   "bill-pending": "The charge Delhivery booked at pickup. The parcel is not delivered yet and Delhivery changes the charge if its weight differs, so upload the wallet report again later. Type a number to replace it.",
   shopify: "No Delhivery charge yet: this is the shipping line the customer paid in Shopify. Type a number or fetch Delhivery charges.",
 };
@@ -141,6 +144,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (!w.ok) return { ok: false, message: w.problems[0] ?? "No parcel of this report matched an order of this store.", wallet: w };
     return { ok: true, message: `Real Delhivery charges saved for ${w.matched.toLocaleString()} parcel${w.matched === 1 ? "" : "s"} (${w.orders.toLocaleString()} orders).`, wallet: w };
   }
+  if (intent === "indiapost-report") {
+    const file = form.get("file");
+    if (!(file instanceof File) || !file.size) return { ok: false, message: "Choose the India Post report file (.xlsx or .csv) first." };
+    if (file.size > 15_000_000) return { ok: false, message: "This file is too big (over 15 MB)." };
+    const p = await importIndiaPostReport(shop, { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+    if (!p.ok) return { ok: false, message: p.problems[0] ?? "No article of this file matched an order.", indiapost: p };
+    return { ok: true, message: `India Post report saved for ${p.matched.toLocaleString()} parcel${p.matched === 1 ? "" : "s"} (${p.orders.toLocaleString()} orders): ${p.delivered} delivered, ${p.rto} RTO, ${p.transit} in transit.`, indiapost: p };
+  }
   if (intent === "freight-fetch") {
     const st = delhiveryStatus();
     if (!st.configured) return { ok: false, message: `Delhivery is not set up on the server yet. Missing: ${st.missing.join(", ")}.` };
@@ -183,8 +194,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (intent === "edit") {
     const field = String(form.get("field") ?? "");
     const raw = String(form.get("value") ?? "").trim().slice(0, 1000);
-    // Only the status of hand-added rows is editable (Shopify rows get it from Shopify).
+    // Remarks: free text for every row (empty = back to the automatic one). It never changes the status.
     if (field === "remarks") {
+      await prisma.orderSheet.update({ where: { id }, data: { manualRemark: raw || null } });
+      scheduleSheetPush(shop);
+      return { ok: true };
+    }
+    // Only the status of hand-added rows is editable (Shopify rows get it from Shopify).
+    if (field === "status") {
       if (!row.isManual || !SHEET_STATUSES.includes(raw as SheetStatus)) return { ok: false, message: "Status is managed by Shopify." };
       await prisma.orderSheet.update({ where: { id }, data: { status: raw, remarks: raw } });
       scheduleSheetPush(shop);
@@ -220,7 +237,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       }
     }
     // Editing an auto-filled column on a Shopify row (alt mobile, dispatch date, AWB, charges) stores the employee's own value.
-    await prisma.orderSheet.update({ where: { id }, data: { [field]: value } });
+    // a different AWB typed on an India Post order: the old parcel's status and tariff are dropped
+    const reset = field === "awb" && row.courierSource === "indiapost" && value !== row.awb ? NO_INDIAPOST : {};
+    await prisma.orderSheet.update({ where: { id }, data: { ...reset, [field]: value } });
     scheduleSheetPush(shop);
     return { ok: true };
   }
@@ -279,10 +298,85 @@ function WalletUpload() {
   );
 }
 
+/** The India Post report: status (delivered / RTO / in transit) and tariff of each article number. */
+function IndiaPostUpload() {
+  const f = useFetcher<{ ok: boolean; message: string; indiapost?: IndiaPostImport }>();
+  const r = f.data;
+  const p = r?.indiapost;
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div className="o-row" style={{ gap: 10, flexWrap: "wrap" }}>
+        <label className="os-chip" style={{ cursor: "pointer" }}>
+          Upload India Post report
+          <input
+            type="file"
+            accept=".xlsx,.csv"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              if (file.size > 15_000_000) return window.alert("This file is too big (over 15 MB).");
+              const fd = new FormData();
+              fd.set("intent", "indiapost-report");
+              fd.set("file", file);
+              f.submit(fd, { method: "post", encType: "multipart/form-data" });
+            }}
+          />
+        </label>
+        {f.state !== "idle" && <span className="o-muted">Reading the report…</span>}
+        <span className="o-muted">Columns <b>article-number</b> (tracking id), <b>tarrif</b> (delivery charge) and <b>event-description</b> (&quot;Item Delivered(Addressee)&quot; = Delivered, &quot;Item Delivered(Sender)&quot; = RTO, anything else = In-Transit). GeM orders (GEMC- reference) are ignored.</span>
+      </div>
+      {r && f.state === "idle" && (
+        <p className="os-note" style={{ margin: "8px 0 0", color: r.ok ? "#1f7a3d" : "#d92b22" }}>
+          {r.message}
+          {p && p.gemRows ? <> {p.gemRows.toLocaleString()} GeM (GEMC-) parcel{p.gemRows === 1 ? "" : "s"} ignored.</> : null}
+          {p && p.typed ? <> {p.typed.toLocaleString()} of these orders have a Delivery Charge typed by hand; the typed number is kept (clear the box to use India Post&apos;s).</> : null}
+          {p && p.unmatched.length ? <> {p.unmatched.length.toLocaleString()} article{p.unmatched.length === 1 ? "" : "s"} of the file have no order here: {p.unmatched.slice(0, 8).join(", ")}{p.unmatched.length > 8 ? "…" : ""}.</> : null}
+          {p && p.skippedRows ? <> {p.skippedRows} row{p.skippedRows === 1 ? "" : "s"} skipped (no article number).</> : null}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The Remarks cell: free text. A remark a person typed is marked with ✎. Hand-added rows also choose their status here. */
+function RemarkCell({ row }: { row: { id: string; isManual: boolean; status?: string; v: Record<string, string | number | null> } }) {
+  const f = useFetcher();
+  const text = String(row.v.remarks ?? "");
+  const manual = !!row.v.remarkManual;
+  const save = (field: string, value: string) => f.submit({ intent: "edit", id: row.id, field, value }, { method: "post" });
+  return (
+    <span className={`os-remark${manual ? " manual" : ""}`}>
+      {manual && <span className="os-mark" title="Typed by hand. Clear the box to get the automatic remark back.">✎</span>}
+      <input
+        key={`${row.id}-${manual}-${text}`}
+        className="os-in"
+        type="text"
+        defaultValue={text}
+        aria-label="Remarks"
+        title={text}
+        onBlur={(e) => {
+          const value = e.target.value.trim();
+          if (value === text) return;
+          if (!value && !manual) e.target.value = text; // an automatic remark cannot be emptied
+          else save("remarks", value);
+        }}
+        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+      />
+      {row.isManual && (
+        <select key={`${row.id}-status-${row.status}`} className="os-in" defaultValue={row.status} aria-label="Status" onChange={(e) => save("status", e.target.value)}>
+          {SHEET_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+        </select>
+      )}
+    </span>
+  );
+}
+
 function Cell({ row, col }: { row: { id: string; isManual: boolean; v: Record<string, string | number | null> }; col: Col }) {
   const f = useFetcher();
   const raw = row.v[col.key];
-  const editable = col.kind !== "readonly" && (col.key === "remarks" ? row.isManual : col.src === "manual" || row.isManual);
+  const editable = col.kind !== "readonly" && (col.src === "manual" || row.isManual);
   const save = (value: string) => {
     const before = col.kind === "date" ? day(raw as string | null) : String(raw ?? "");
     if (value.trim() === before) return;
@@ -294,14 +388,14 @@ function Cell({ row, col }: { row: { id: string; isManual: boolean; v: Record<st
     return <span className="os-ro" title={text}>{text}</span>;
   }
   const key = `${row.id}-${col.key}-${raw ?? ""}`;
-  if (col.kind === "select" || col.kind === "status") {
-    const opts = col.kind === "status" ? [...SHEET_STATUSES] : col.opts!;
+  if (col.kind === "select") {
+    const opts = col.opts!;
     const cur = String(raw ?? "");
     return (
       <select key={key} className="os-in" data-empty={!cur} defaultValue={cur} onChange={(e) => save(e.target.value)} aria-label={col.label}>
-        {(col.kind === "select" || !cur) && <option value="">Select</option>}
-        {!opts.includes(cur) && cur && <option value={cur}>{col.kind === "status" ? statusLabel(cur) : cur}</option>}
-        {opts.map((o) => <option key={o} value={o}>{col.kind === "status" ? statusLabel(o) : o}</option>)}
+        <option value="">Select</option>
+        {!opts.includes(cur) && cur && <option value={cur}>{cur}</option>}
+        {opts.map((o) => <option key={o} value={o}>{o}</option>)}
       </select>
     );
   }
@@ -598,10 +692,14 @@ export default function OrderSheet() {
             <Form method="post" onSubmit={(e) => { if (!window.confirm("Fetch the Delhivery charge again for ALL dispatched orders? Charges you typed are kept.")) e.preventDefault(); }}>
               <button className="ghost" name="intent" value="freight-reset" disabled={busy}>Recalculate all</button>
             </Form>
-            <span className="o-muted">{d.delivery.billed ? `${d.delivery.billed.toLocaleString()} orders have the real Delhivery bill${d.delivery.billedPending ? ` (${d.delivery.billedPending.toLocaleString()} pickup charge, parcel not delivered yet)` : ""}, ${d.delivery.estimated.toLocaleString()} are estimates. ` : d.delivery.estimated ? `All ${d.delivery.estimated.toLocaleString()} Delhivery charges are estimates (not the real bill yet). ` : ""}New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Orders in one parcel (same tracking id) share its charge equally. Hover the Delivery Charges cell of an order to see why one failed.</span>
+            <span className="o-muted">{d.delivery.billed ? `${d.delivery.billed.toLocaleString()} orders have the real courier charge (Delhivery or India Post)${d.delivery.billedPending ? ` (${d.delivery.billedPending.toLocaleString()} pickup charge, parcel not delivered yet)` : ""}, ${d.delivery.estimated.toLocaleString()} are estimates. ` : d.delivery.estimated ? `All ${d.delivery.estimated.toLocaleString()} Delhivery charges are estimates (not the real bill yet). ` : ""}New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Orders in one parcel (same tracking id) share its charge equally. Hover the Delivery Charges cell of an order to see why one failed.</span>
           </div>
         )}
-        <WalletUpload />
+        <details style={{ marginTop: 12 }}>
+          <summary className="os-chip" style={{ cursor: "pointer", display: "inline-block" }}>Delhivery/IndiaPost</summary>
+          <WalletUpload />
+          <IndiaPostUpload />
+        </details>
       </Card>
 
       <Card
@@ -731,7 +829,7 @@ export default function OrderSheet() {
                     {cols.map((c) =>
                       first || ITEM_COLS.has(c.key) ? (
                         <td key={c.key} style={frozenStyle(c, 3)} className={[c.key in left ? "os-frozen" : "", c.key === "profitLoss" && profitTone(r.v.profitLoss as number | null) ? `pl-${profitTone(r.v.profitLoss as number | null)}` : c.key === "deliveryCharges" && r.v.deliverySource ? `dc-${r.v.deliverySource}` : ""].filter(Boolean).join(" ") || undefined} title={c.key === "deliveryCharges" ? [DC_TITLE[String(r.v.deliverySource ?? "")], r.v.freightNote ? `Note: ${r.v.freightNote}` : ""].filter(Boolean).join(" ") || undefined : c.key === "landingPrice" ? (r.v.landingFrom === "sheet" ? "From the Landing Sheet (price of one piece x quantity). Type a number to use a different one for this order only." : r.v.landingMissing ? `Not filled in the Landing Sheet yet: ${r.v.landingMissing}. Type the order's landing price here, or fill the Landing Sheet.` : undefined) : undefined}>
-                          {first || c.key !== "orderName" ? <Cell row={row} col={c} /> : <span className="os-ro os-dim" title={String(r.v.orderName ?? "")}>{String(r.v.orderName ?? "")}</span>}
+                          {first || c.key !== "orderName" ? c.key === "remarks" ? <RemarkCell row={row} /> : <Cell row={row} col={c} /> : <span className="os-ro os-dim" title={String(r.v.orderName ?? "")}>{String(r.v.orderName ?? "")}</span>}
                         </td>
                       ) : (
                         <td key={c.key} style={frozenStyle(c, 3)} className={c.key in left ? "os-frozen" : undefined} />

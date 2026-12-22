@@ -265,6 +265,10 @@ model OrderSheet {
   // such an order is RTO whatever Shopify says (a sync never turns it back into Delivered). courierCheckedAt = last time Delhivery was asked.
   courierStatus     String?
   courierRto        Boolean  @default(false)
+  // Which courier report set courierStatus / courierRto: "indiapost" (uploaded report) or null (Delhivery tracking).
+  courierSource     String?
+  // A remark an employee typed in the Remarks column. It is shown (marked) instead of the automatic one; a sync never touches it.
+  manualRemark      String?
   courierCheckedAt  DateTime?
   // The weight Delhivery charged for the parcel (grams), from its tracking answer: the freight estimate uses it instead of a guess.
   courierWeightG    Int?
