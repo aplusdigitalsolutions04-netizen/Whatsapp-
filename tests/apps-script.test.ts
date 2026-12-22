@@ -34,7 +34,7 @@ test("apps script: rejects a wrong token, answers ping, writes rows as plain tex
   assert.equal(ping.title, "My Orders");
   const rows = [["", "Ravi", "#1001", "2026-11-01", "Asha", "HP Printer", 2, 2998, "COD", "+919822222222"]];
   const w = run({ token: "tok123", action: "write", tab: "Order Calling Sheet", headers: [...SHEET_HEADERS], rows });
-  assert.deepEqual(w.out, { ok: true, rows: 1 });
+  assert.deepEqual(w.out, { ok: true, rows: 1, counters: false });
   assert.deepEqual(w.writes.rows, rows);
   assert.ok(w.writes.formats.includes("@")); // text format first, so "+91…" and "=…" are never turned into numbers/formulas
 });
@@ -97,4 +97,31 @@ test("7-day counters: the last 7 days first, to the right of the all-time counte
   assert.equal(w.writes.merges.length, 4, "one merged label cell per week");
   assert.ok(w.writes.ranges.some((r) => r.join() === [4, 1, 1, 32].join()), "the header row is still row 4");
   assert.ok(w.writes.ranges.some((r) => r.join() === [5, 1, 1, 32].join()), "orders still start at row 5");
+});
+
+test("sheet counters equal the app's numbers: sent as values, Shopify orders only, and every Remarks cell starts with the order's own status", async () => {
+  const { statusCounters } = await import("../app/lib/google-sheet-format.ts");
+  const { sheetRemarks } = await import("../app/lib/order-map.ts");
+  const orders = [
+    { status: "Delivered" }, { status: "Delivered" }, { status: "Fulfilled" }, { status: "Unfulfilled" }, { status: "Cancelled" }, { status: "RTO" },
+    { status: "Unfulfilled", isManual: true }, { status: "Fulfilled", isManual: true }, // rows added by hand: not orders, not counted (as on the page)
+  ];
+  assert.deepEqual(statusCounters(orders), [6, 2, 1, 1, 1, 1]);
+  assert.equal(statusCounters(orders).slice(1).reduce((a, b) => a + b, 0), statusCounters(orders)[0], "the five statuses add up to the total");
+
+  const withCounters = run({ token: "tok123", action: "write", tab: "T", headers: [...SHEET_HEADERS], rows: [["a"]], counters: [6, 2, 1, 1, 1, 1] });
+  assert.deepEqual(withCounters.writes.sets.find((x) => x.at.join() === [2, 1, 1, 6].join())?.values, [[6, 2, 1, 1, 1, 1]]);
+  assert.equal(withCounters.out.counters, true, "the script tells the app it wrote the counters as numbers");
+  assert.equal(withCounters.writes.formulas, undefined, "no formula when the numbers come from the app");
+  const old = run({ token: "tok123", action: "write", tab: "T", headers: [...SHEET_HEADERS], rows: [["a"]] });
+  assert.equal((old.writes.formulas as string[][])[0].length, 6, "without numbers the formulas are the fallback");
+
+  assert.equal(sheetRemarks("Fulfilled", "Fulfilled · In Transit"), "In-Transit");
+  assert.equal(sheetRemarks("Fulfilled", "Delivered"), "In-Transit", "an old remark that disagrees with the status is replaced");
+  assert.equal(sheetRemarks("Delivered", "In transit"), "Delivered");
+  assert.equal(sheetRemarks("RTO", "RTO (RTO In Transit)"), "RTO (RTO In Transit)");
+  assert.equal(sheetRemarks("RTO", null), "RTO");
+  assert.equal(sheetRemarks("Unfulfilled", "Partially fulfilled · Payment pending"), "Partially fulfilled · Payment pending");
+  assert.equal(sheetRemarks("Unfulfilled", "Delivered"), "Unfulfilled");
+  assert.equal(sheetRemarks("Cancelled", "Cancelled"), "Cancelled");
 });

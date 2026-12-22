@@ -1,5 +1,5 @@
 import prisma from "../db.server.ts";
-import { parseItems, remarkLabel, SHEET_STATUSES, type SheetStatus } from "./order-map.ts";
+import { parseItems, sheetRemarks, SHEET_STATUSES, type SheetStatus } from "./order-map.ts";
 import { addPeriod, bucketOrders, dayParam, earliestStart, parseDay, PERIOD_COUNT, PERIOD_KINDS, type PeriodKind } from "./order-periods.ts";
 import { statusCounts } from "./order-store.server.ts";
 import { profitLoss } from "./profit.ts";
@@ -210,7 +210,7 @@ function toSheetRow(row: Awaited<ReturnType<typeof prisma.orderSheet.findMany>>[
         productName: r.productName, qty: r.qty, amount: r.amount, paymentType: r.paymentType, primaryMobile: r.primaryMobile,
         altMobile: r.altMobile ?? r.altMobileShopify, fullAddress: r.fullAddress, landmark: r.landmark, city: r.city, state: r.state, pinCode: r.pinCode,
         addressConfirmed: r.addressConfirmed, codConfirmed: r.codConfirmed, deliveryAvailable: r.deliveryAvailable, customerWants: r.customerWants,
-        callStatus: r.callStatus, finalDecision: r.finalDecision, remarks: r.isManual ? r.status : remarkLabel(r.remarks), employeeRemark: r.employeeRemark,
+        callStatus: r.callStatus, finalDecision: r.finalDecision, remarks: r.isManual ? r.status : sheetRemarks(r.status, r.remarks), employeeRemark: r.employeeRemark,
         dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify), awb: r.awb ?? r.trackingNos ?? r.trackingNo,
         // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
         deliveryCharges: dc.value,

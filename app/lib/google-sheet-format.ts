@@ -1,7 +1,7 @@
 // Pure helpers for the Google Sheet mirror (no network, no database): easy to test.
 import { istDay } from "./ist-day.ts";
 import { rollingWindows, type OrderLite } from "./order-periods.ts";
-import { parseItems, remarkLabel, statusLabel } from "./order-map.ts";
+import { parseItems, sheetRemarks, statusLabel } from "./order-map.ts";
 import { deliveryCharge, hasTracking, type RtoMode } from "./delhivery.ts";
 import { profitLoss } from "./profit.ts";
 
@@ -58,7 +58,7 @@ export const sheetRowCount = (r: SheetRow) => itemsOf(r).length;
 export function rowToValues(r: SheetRow, index = 0, rtoMode: RtoMode = "sum"): (string | number)[] {
   const it = itemsOf(r)[index] ?? itemsOf(r)[0];
   const itemCells = [it.unitPrice ?? "", index + 1] as const; // Unit Price (AD), Item No. (AE)
-  const remarks = r.isManual ? statusLabel(r.status) : remarkLabel(r.remarks);
+  const remarks = r.isManual ? statusLabel(r.status) : sheetRemarks(r.status, r.remarks);
   if (index > 0) {
     const sub: (string | number)[] = Array(SHEET_HEADERS.length).fill("");
     sub[2] = text(r.orderName);
@@ -142,6 +142,20 @@ export function counterFormulas(): string[] {
 export const COUNTER_COLORS = ["#EDE5D8", "#DCECF5", "#E4F2E1", "#FDEED6", "#F7D9D5", "#FF6A5A"] as const;
 
 /** 7-day counters sit to the right of the all-time ones, rows 1-3: a date label, the six names, the six numbers (column G stays empty between the two blocks). */
+/**
+ * The six all-time counters as numbers: Shopify orders only (rows added by hand are not orders), each order in exactly one status.
+ * Written as plain values so the sheet shows exactly what the Order Update page shows.
+ */
+export function statusCounters(orders: { status: string; isManual?: boolean }[]): [number, number, number, number, number, number] {
+  const c = { total: 0, Delivered: 0, Fulfilled: 0, Unfulfilled: 0, Cancelled: 0, RTO: 0 } as Record<string, number>;
+  for (const o of orders) {
+    if (o.isManual) continue;
+    c.total++;
+    if (o.status in c) c[o.status]++;
+  }
+  return [c.total, c.Delivered, c.Fulfilled, c.Unfulfilled, c.Cancelled, c.RTO];
+}
+
 export const WEEKLY_WEEKS = 4;
 export const WEEKLY_FIRST_COL = 8; // H
 export const WEEKLY_COLS_PER_WEEK = 6;
@@ -204,7 +218,10 @@ export function appsScriptCode(token: string): string {
     "    sh.getRange(1, 1, 3, cols).breakApart();",
     "    sh.getRange(1, 1, 3, cols).clear();",
     "    sh.getRange(1, 1, 1, LABELS.length).setValues([LABELS]).setFontWeight('bold').setFontSize(10).setFontColor('#66584C');",
-    "    sh.getRange(2, 1, 1, LABELS.length).setFormulas([FORMULAS]).setFontWeight('bold').setFontSize(18).setFontColor('#38291F').setHorizontalAlignment('left');",
+    "    var nums = sh.getRange(2, 1, 1, LABELS.length);",
+    "    // the app sends the counters as numbers (the same ones its page shows); the formulas are only the fallback",
+    "    if (d.counters && d.counters.length === LABELS.length) nums.setValues([d.counters]); else nums.setFormulas([FORMULAS]);",
+    "    nums.setFontWeight('bold').setFontSize(18).setFontColor('#38291F').setHorizontalAlignment('left');",
     "    for (var i = 0; i < COLORS.length; i++) sh.getRange(1, i + 1, 2, 1).setBackground(COLORS[i]);",
     "",
     "    // 7-day counters (last 7 days first) to the right of the all-time ones: label, names, numbers",
@@ -235,7 +252,8 @@ export function appsScriptCode(token: string): string {
     "      body.setValues(d.rows);",
     "    }",
     "    addColours(sh, cols);",
-    "    return out({ ok: true, rows: d.rows.length });",
+    "    // counters: true tells the app this script writes the counters as numbers (an older script answers without it)",
+    "    return out({ ok: true, rows: d.rows.length, counters: !!(d.counters && d.counters.length === LABELS.length) });",
     "  } catch (err) {",
     "    return out({ ok: false, error: String(err) });",
     "  }",

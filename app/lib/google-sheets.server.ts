@@ -3,7 +3,7 @@ import { createHmac, createSign } from "node:crypto";
 import prisma from "../db.server";
 import { logEvent } from "./log.server";
 import {
-  COUNTER_COLORS, COUNTER_LABELS, counterFormulas, dataRange, FIRST_DATA_ROW, HEADER_ROW, PROFIT_COLOR, PROFIT_TEXT_COLOR, REMARKS_COL, sheetRows, SHEET_HEADERS,
+  COUNTER_COLORS, COUNTER_LABELS, dataRange, FIRST_DATA_ROW, HEADER_ROW, PROFIT_COLOR, PROFIT_TEXT_COLOR, REMARKS_COL, sheetRows, SHEET_HEADERS, statusCounters,
   WEEKLY_COLS_PER_WEEK, WEEKLY_FIRST_COL, WEEKLY_WEEKS, weeklyCounters, weeklyGrid,
 } from "./google-sheet-format";
 import { decryptSecret } from "./secret.server";
@@ -210,13 +210,19 @@ export async function pushOrders(shop: string): Promise<number | null> {
       const all = await prisma.orderSheet.findMany({ where: { shop }, orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }] });
       const ctx = await loadMoneyCtx(shop);
       updateTask(shop, "sheet", { label: `Sending ${all.length.toLocaleString()} orders to Google Sheet` });
-      await callScript(cfg.scriptUrl, scriptToken(shop), {
+      const res = await callScript(cfg.scriptUrl, scriptToken(shop), {
         action: "write", tab: TAB, headers: [...SHEET_HEADERS], rows: all.flatMap((r) => sheetRows(applyMoney(r, ctx), rtoMode())),
         // Scripts pasted before the Fulfilled counter existed read `weekly` (5 numbers); the new script reads `weeklyFull` (6 numbers).
-        weekly: weeklyCounters(all).map((w) => [w.label, ...w.counts.filter((_, i) => i !== 2)]),
-        weeklyFull: weeklyCounters(all).map((w) => [w.label, ...w.counts]),
+        counters: statusCounters(all),
+        weekly: weeklyCounters(all.filter((o) => !o.isManual)).map((w) => [w.label, ...w.counts.filter((_, i) => i !== 2)]),
+        weeklyFull: weeklyCounters(all.filter((o) => !o.isManual)).map((w) => [w.label, ...w.counts]),
       });
-      await prisma.googleSheetConfig.update({ where: { shop }, data: { lastPushAt: new Date(), lastPushRows: all.length, lastError: null, formatted: true } });
+      await prisma.googleSheetConfig.update({ where: { shop }, data: {
+          lastPushAt: new Date(), lastPushRows: all.length, formatted: true,
+          // an older script ignores the counters the app sends and keeps its own formulas, which can disagree with the app
+          lastError: res?.counters ? null : "Your Apps Script is out of date: the counters at the top of the sheet still use its old formulas and can differ from this page. Open 'Update the Apps Script' below, paste the new code into the sheet's Apps Script, save and deploy a new version.",
+        },
+      });
       await logEvent({ shop, source: "shopify", event: "sheet_push", detail: `${all.length} rows (script)` });
       return all.length;
     }
@@ -232,11 +238,11 @@ export async function pushOrders(shop: string): Promise<number | null> {
     const sid = cfg.spreadsheetId;
     const enc = encodeURIComponent;
     // Counters (live formulas) on top, header in row 4, orders from row 5.
-    await api(token, `${sid}/values/${enc(`'${TAB}'!A1:F2`)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: [[...COUNTER_LABELS], counterFormulas()] } });
+    await api(token, `${sid}/values/${enc(`'${TAB}'!A1:F2`)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: [[...COUNTER_LABELS], statusCounters(rows)] } });
     await api(token, `${sid}/values/${enc(`'${TAB}'!A3:AG3`)}:clear`, { method: "POST", body: {} });
     await api(token, `${sid}/values/${enc(`'${TAB}'!G1:G2`)}:clear`, { method: "POST", body: {} }); // the gap column (the old layout had a counter there)
     // Last-7-days counters (and the 7-day windows before) to the right of the all-time ones
-    await api(token, `${sid}/values/${enc(`'${TAB}'!H1:AE3`)}?valueInputOption=RAW`, { method: "PUT", body: { values: weeklyGrid(weeklyCounters(rows)) } });
+    await api(token, `${sid}/values/${enc(`'${TAB}'!H1:AE3`)}?valueInputOption=RAW`, { method: "PUT", body: { values: weeklyGrid(weeklyCounters(rows.filter((o) => !o.isManual))) } });
     await api(token, `${sid}/values/${enc(dataRange(TAB, HEADER_ROW, HEADER_ROW))}?valueInputOption=RAW`, { method: "PUT", body: { values: [[...SHEET_HEADERS]] } });
     // Clear only our columns (the old layout had one more) (anything to the right, e.g. the team's own notes, is left alone), then write in chunks.
     await api(token, `${sid}/values/${enc(`'${TAB}'!A${FIRST_DATA_ROW}:AG`)}:clear`, { method: "POST", body: {} });

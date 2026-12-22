@@ -21,6 +21,17 @@ export const SHEET_STATUSES: SheetStatus[] = ["Unfulfilled", "Fulfilled", "Deliv
 /** The name people see. The stored status stays "Fulfilled" (sent, not yet delivered); it is shown as "In-Transit". */
 export const statusLabel = (s: string): string => (s === "Fulfilled" ? "In-Transit" : s);
 
+/**
+ * The Remarks cell of an order always starts with the order's own status, so the Google Sheet counters (which read this text) can never
+ * disagree with the status the app counts. An old or odd stored remark that does not start with the status is replaced by the status.
+ */
+export function sheetRemarks(status: string, remarks: string | null | undefined): string {
+  const label = statusLabel(status);
+  const rl = remarkLabel(remarks).trim();
+  if (status === "Unfulfilled") return /^(Unfulfilled|Partially|On hold|Scheduled)/i.test(rl) ? rl : label;
+  return rl.toLowerCase().startsWith(label.toLowerCase()) ? rl : label;
+}
+
 /** A remark for display: "Fulfilled · Out for Delivery" -> "In-Transit · Out for Delivery"; "Fulfilled · In transit" -> "In-Transit" (not said twice). */
 export function remarkLabel(r: string | null | undefined): string {
   const t = String(r ?? "");

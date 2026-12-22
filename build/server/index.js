@@ -3810,6 +3810,12 @@ const ORDER_SHEET_FIELDS = `
 `;
 const SHEET_STATUSES = ["Unfulfilled", "Fulfilled", "Delivered", "Cancelled", "RTO"];
 const statusLabel = (s) => s === "Fulfilled" ? "In-Transit" : s;
+function sheetRemarks(status, remarks) {
+  const label2 = statusLabel(status);
+  const rl = remarkLabel(remarks).trim();
+  if (status === "Unfulfilled") return /^(Unfulfilled|Partially|On hold|Scheduled)/i.test(rl) ? rl : label2;
+  return rl.toLowerCase().startsWith(label2.toLowerCase()) ? rl : label2;
+}
 function remarkLabel(r) {
   const t = String(r ?? "");
   if (!/^Fulfilled/.test(t)) return t;
@@ -3922,6 +3928,7 @@ const orderMap = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProp
   parseItems,
   paymentType,
   remarkLabel,
+  sheetRemarks,
   statusLabel
 }, Symbol.toStringTag, { value: "Module" }));
 function delhiveryConfig(env) {
@@ -4241,7 +4248,7 @@ const sheetRowCount = (r) => itemsOf(r).length;
 function rowToValues(r, index = 0, rtoMode2 = "sum") {
   const it = itemsOf(r)[index] ?? itemsOf(r)[0];
   const itemCells = [it.unitPrice ?? "", index + 1];
-  const remarks = r.isManual ? statusLabel(r.status) : remarkLabel(r.remarks);
+  const remarks = r.isManual ? statusLabel(r.status) : sheetRemarks(r.status, r.remarks);
   if (index > 0) {
     const sub = Array(SHEET_HEADERS.length).fill("");
     sub[2] = text$1(r.orderName);
@@ -4325,6 +4332,15 @@ function counterFormulas() {
   ];
 }
 const COUNTER_COLORS = ["#EDE5D8", "#DCECF5", "#E4F2E1", "#FDEED6", "#F7D9D5", "#FF6A5A"];
+function statusCounters(orders) {
+  const c = { total: 0, Delivered: 0, Fulfilled: 0, Unfulfilled: 0, Cancelled: 0, RTO: 0 };
+  for (const o of orders) {
+    if (o.isManual) continue;
+    c.total++;
+    if (o.status in c) c[o.status]++;
+  }
+  return [c.total, c.Delivered, c.Fulfilled, c.Unfulfilled, c.Cancelled, c.RTO];
+}
 const WEEKLY_WEEKS = 4;
 const WEEKLY_FIRST_COL = 8;
 const WEEKLY_COLS_PER_WEEK = 6;
@@ -4374,7 +4390,10 @@ function appsScriptCode(token) {
     "    sh.getRange(1, 1, 3, cols).breakApart();",
     "    sh.getRange(1, 1, 3, cols).clear();",
     "    sh.getRange(1, 1, 1, LABELS.length).setValues([LABELS]).setFontWeight('bold').setFontSize(10).setFontColor('#66584C');",
-    "    sh.getRange(2, 1, 1, LABELS.length).setFormulas([FORMULAS]).setFontWeight('bold').setFontSize(18).setFontColor('#38291F').setHorizontalAlignment('left');",
+    "    var nums = sh.getRange(2, 1, 1, LABELS.length);",
+    "    // the app sends the counters as numbers (the same ones its page shows); the formulas are only the fallback",
+    "    if (d.counters && d.counters.length === LABELS.length) nums.setValues([d.counters]); else nums.setFormulas([FORMULAS]);",
+    "    nums.setFontWeight('bold').setFontSize(18).setFontColor('#38291F').setHorizontalAlignment('left');",
     "    for (var i = 0; i < COLORS.length; i++) sh.getRange(1, i + 1, 2, 1).setBackground(COLORS[i]);",
     "",
     "    // 7-day counters (last 7 days first) to the right of the all-time ones: label, names, numbers",
@@ -4405,7 +4424,8 @@ function appsScriptCode(token) {
     "      body.setValues(d.rows);",
     "    }",
     "    addColours(sh, cols);",
-    "    return out({ ok: true, rows: d.rows.length });",
+    "    // counters: true tells the app this script writes the counters as numbers (an older script answers without it)",
+    "    return out({ ok: true, rows: d.rows.length, counters: !!(d.counters && d.counters.length === LABELS.length) });",
     "  } catch (err) {",
     "    return out({ ok: false, error: String(err) });",
     "  }",
@@ -4746,16 +4766,26 @@ async function pushOrders(shop) {
       const all = await prisma.orderSheet.findMany({ where: { shop }, orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }] });
       const ctx2 = await loadMoneyCtx(shop);
       updateTask(shop, "sheet", { label: `Sending ${all.length.toLocaleString()} orders to Google Sheet` });
-      await callScript(cfg.scriptUrl, scriptToken(shop), {
+      const res = await callScript(cfg.scriptUrl, scriptToken(shop), {
         action: "write",
         tab: TAB,
         headers: [...SHEET_HEADERS],
         rows: all.flatMap((r) => sheetRows(applyMoney(r, ctx2), rtoMode$1())),
         // Scripts pasted before the Fulfilled counter existed read `weekly` (5 numbers); the new script reads `weeklyFull` (6 numbers).
-        weekly: weeklyCounters(all).map((w) => [w.label, ...w.counts.filter((_, i) => i !== 2)]),
-        weeklyFull: weeklyCounters(all).map((w) => [w.label, ...w.counts])
+        counters: statusCounters(all),
+        weekly: weeklyCounters(all.filter((o) => !o.isManual)).map((w) => [w.label, ...w.counts.filter((_, i) => i !== 2)]),
+        weeklyFull: weeklyCounters(all.filter((o) => !o.isManual)).map((w) => [w.label, ...w.counts])
       });
-      await prisma.googleSheetConfig.update({ where: { shop }, data: { lastPushAt: /* @__PURE__ */ new Date(), lastPushRows: all.length, lastError: null, formatted: true } });
+      await prisma.googleSheetConfig.update({
+        where: { shop },
+        data: {
+          lastPushAt: /* @__PURE__ */ new Date(),
+          lastPushRows: all.length,
+          formatted: true,
+          // an older script ignores the counters the app sends and keeps its own formulas, which can disagree with the app
+          lastError: (res == null ? void 0 : res.counters) ? null : "Your Apps Script is out of date: the counters at the top of the sheet still use its old formulas and can differ from this page. Open 'Update the Apps Script' below, paste the new code into the sheet's Apps Script, save and deploy a new version."
+        }
+      });
       await logEvent({ shop, source: "shopify", event: "sheet_push", detail: `${all.length} rows (script)` });
       return all.length;
     }
@@ -4769,10 +4799,10 @@ async function pushOrders(shop) {
     updateTask(shop, "sheet", { label: `Sending ${values.length.toLocaleString()} orders to Google Sheet` });
     const sid = cfg.spreadsheetId;
     const enc = encodeURIComponent;
-    await api$2(token, `${sid}/values/${enc(`'${TAB}'!A1:F2`)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: [[...COUNTER_LABELS], counterFormulas()] } });
+    await api$2(token, `${sid}/values/${enc(`'${TAB}'!A1:F2`)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: [[...COUNTER_LABELS], statusCounters(rows)] } });
     await api$2(token, `${sid}/values/${enc(`'${TAB}'!A3:AG3`)}:clear`, { method: "POST", body: {} });
     await api$2(token, `${sid}/values/${enc(`'${TAB}'!G1:G2`)}:clear`, { method: "POST", body: {} });
-    await api$2(token, `${sid}/values/${enc(`'${TAB}'!H1:AE3`)}?valueInputOption=RAW`, { method: "PUT", body: { values: weeklyGrid(weeklyCounters(rows)) } });
+    await api$2(token, `${sid}/values/${enc(`'${TAB}'!H1:AE3`)}?valueInputOption=RAW`, { method: "PUT", body: { values: weeklyGrid(weeklyCounters(rows.filter((o) => !o.isManual))) } });
     await api$2(token, `${sid}/values/${enc(dataRange(TAB, HEADER_ROW, HEADER_ROW))}?valueInputOption=RAW`, { method: "PUT", body: { values: [[...SHEET_HEADERS]] } });
     await api$2(token, `${sid}/values/${enc(`'${TAB}'!A${FIRST_DATA_ROW}:AG`)}:clear`, { method: "POST", body: {} });
     for (let i = 0; i < values.length; i += CHUNK$2) {
@@ -16217,7 +16247,7 @@ function toSheetRow(row, ctx) {
       customerWants: r.customerWants,
       callStatus: r.callStatus,
       finalDecision: r.finalDecision,
-      remarks: r.isManual ? r.status : remarkLabel(r.remarks),
+      remarks: r.isManual ? r.status : sheetRemarks(r.status, r.remarks),
       employeeRemark: r.employeeRemark,
       dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify),
       awb: r.awb ?? r.trackingNos ?? r.trackingNo,
