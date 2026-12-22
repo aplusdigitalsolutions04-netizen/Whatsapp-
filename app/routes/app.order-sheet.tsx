@@ -16,7 +16,7 @@ import { appsScriptCode, isScriptUrl, parseServiceAccount, spreadsheetIdFrom } f
 import { callScript, prepareSheet, pushOrders, scheduleSheetPush, scriptToken } from "../lib/google-sheets.server";
 import { runSync } from "../lib/order-sync.server";
 import { delhiveryStatus, freightPending, requestFreightNow, resetFreight } from "../lib/delhivery.server";
-import { billingApiStatus, importBillCsv } from "../lib/delhivery-bill.server";
+import { billingApiStatus, importBillCsv, importWalletReport, type WalletImport } from "../lib/delhivery-bill.server";
 import { useAutoRefresh } from "../components/useAutoRefresh";
 import { Badge, Banner, Card, Page } from "../components/ui";
 import { ProgressBar } from "../components/ProgressBar";
@@ -71,7 +71,8 @@ const ITEM_COLS = new Set(["orderName", "productName", "qty", "unitPrice"]);
 const DC_TITLE: Record<string, string> = {
   manual: "Typed by you. Clear the box to use Delhivery's charge again.",
   delhivery: "Delhivery freight (automatic): forward, plus the return trip for an RTO order. Type a number to replace it.",
-  bill: "The real Delhivery bill (from your invoice). Type a number to replace it.",
+  bill: "The real Delhivery charge (from your invoice or wallet report). Type a number to replace it.",
+  "bill-pending": "The charge Delhivery booked at pickup. The parcel is not delivered yet and Delhivery changes the charge if its weight differs, so upload the wallet report again later. Type a number to replace it.",
   shopify: "No Delhivery charge yet: this is the shipping line the customer paid in Shopify. Type a number or fetch Delhivery charges.",
 };
 const NUM_FIELDS = new Set(["amount", "deliveryCharges", "landingPrice", "qty"]);
@@ -136,6 +137,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const r = await importBillCsv(shop, String(form.get("text") ?? ""));
     if (!r.ok) return { ok: false, message: r.problems[0] ?? "No parcel of this file matched an order of this store.", bill: r };
     return { ok: true, message: `Real Delhivery charges saved for ${r.matched.toLocaleString()} parcel${r.matched === 1 ? "" : "s"} (${r.orders.toLocaleString()} orders).`, bill: r };
+  }
+  if (intent === "wallet-report") {
+    const file = form.get("file");
+    if (!(file instanceof File) || !file.size) return { ok: false, message: "Choose the wallet report file (.xlsx) first." };
+    if (file.size > 15_000_000) return { ok: false, message: "This file is too big (over 15 MB)." };
+    const w = await importWalletReport(shop, { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+    if (!w.ok) return { ok: false, message: w.problems[0] ?? "No parcel of this report matched an order of this store.", wallet: w };
+    return { ok: true, message: `Real Delhivery charges saved for ${w.matched.toLocaleString()} parcel${w.matched === 1 ? "" : "s"} (${w.orders.toLocaleString()} orders).`, wallet: w };
   }
   if (intent === "freight-fetch") {
     const st = delhiveryStatus();
@@ -229,6 +238,51 @@ const money = (n: number | string | null) => (n == null || n === "" ? "" : Numbe
 
 /** +1,250 / -80: a profit shows a plus, a loss a minus. Empty when it cannot be worked out. */
 const signed = (n: number | string | null) => (n == null || n === "" ? "" : `${Number(n) > 0 ? "+" : ""}${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
+
+const inr = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+
+/** Uploads the Delhivery wallet report (.xlsx): the real charge of each parcel = what Delhivery took minus what it gave back. */
+function WalletUpload() {
+  const f = useFetcher<{ ok: boolean; message: string; wallet?: WalletImport }>();
+  const r = f.data;
+  const w = r?.wallet;
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div className="o-row" style={{ gap: 10, flexWrap: "wrap" }}>
+        <label className="os-chip" style={{ cursor: "pointer" }}>
+          Upload Delhivery wallet report
+          <input
+            type="file"
+            accept=".xlsx,.csv"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              if (file.size > 15_000_000) return window.alert("This file is too big (over 15 MB).");
+              const fd = new FormData();
+              fd.set("intent", "wallet-report");
+              fd.set("file", file);
+              f.submit(fd, { method: "post", encType: "multipart/form-data" });
+            }}
+          />
+        </label>
+        {f.state !== "idle" && <span className="o-muted">Reading the report…</span>}
+        <span className="o-muted">Delhivery One → Wallet → download the report (.xlsx), from the first day. Each parcel&apos;s charge = all charges − all refunds (weight corrections and RTO are already in it). Orders without a tracking id and rows without a tracking id are not touched.</span>
+      </div>
+      {r && f.state === "idle" && (
+        <p className="os-note" style={{ margin: "8px 0 0", color: r.ok ? "#1f7a3d" : "#d92b22" }}>
+          {r.message}
+          {w && w.pending ? <> {w.pending.toLocaleString()} of them are not delivered yet and still show the pickup charge, which Delhivery changes if the weight differs: upload the report again later.</> : null}
+          {w && w.unmatched.length ? <> {w.unmatched.length.toLocaleString()} AWB{w.unmatched.length === 1 ? "" : "s"} of the report have no order here: {w.unmatched.slice(0, 6).join(", ")}{w.unmatched.length > 6 ? "…" : ""}.</> : null}
+          {w && w.other.rows ? <> Not added to any order: {w.other.rows} row{w.other.rows === 1 ? "" : "s"} without a parcel tracking id (NDR fees, bulk bills), net ₹{inr(w.other.net)}.</> : null}
+          {w && w.claimsTotal ? <> Lost-parcel claims paid back: ₹{inr(w.claimsTotal)} (not counted as a delivery charge).</> : null}
+          {w && w.ok && w.problems.length ? <> {w.problems[0]}</> : null}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** Uploads an invoice CSV from Delhivery: the real charge of each parcel replaces the estimate. */
 function BillUpload() {
@@ -586,9 +640,10 @@ export default function OrderSheet() {
             <Form method="post" onSubmit={(e) => { if (!window.confirm("Fetch the Delhivery charge again for ALL dispatched orders? Charges you typed are kept.")) e.preventDefault(); }}>
               <button className="ghost" name="intent" value="freight-reset" disabled={busy}>Recalculate all</button>
             </Form>
-            <span className="o-muted">{d.delivery.billed ? `${d.delivery.billed.toLocaleString()} orders have the real Delhivery bill, ${d.delivery.estimated.toLocaleString()} are estimates. ` : d.delivery.estimated ? `All ${d.delivery.estimated.toLocaleString()} Delhivery charges are estimates (not the real bill yet). ` : ""}New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Orders in one parcel (same tracking id) share its charge equally. Hover the Delivery Charges cell of an order to see why one failed.</span>
+            <span className="o-muted">{d.delivery.billed ? `${d.delivery.billed.toLocaleString()} orders have the real Delhivery bill${d.delivery.billedPending ? ` (${d.delivery.billedPending.toLocaleString()} pickup charge, parcel not delivered yet)` : ""}, ${d.delivery.estimated.toLocaleString()} are estimates. ` : d.delivery.estimated ? `All ${d.delivery.estimated.toLocaleString()} Delhivery charges are estimates (not the real bill yet). ` : ""}New dispatched orders get their charge by themselves and every charge is refreshed once a day. An order without a tracking id has no Delhivery charge (blank). Orders in one parcel (same tracking id) share its charge equally. Hover the Delivery Charges cell of an order to see why one failed.</span>
           </div>
         )}
+        <WalletUpload />
         <BillUpload />
         {d.delhivery.billing && !d.delhivery.billing.configured ? (
           <p className="o-muted os-note" style={{ margin: "8px 0 0" }}>

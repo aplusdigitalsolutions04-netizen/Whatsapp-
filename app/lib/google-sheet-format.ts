@@ -34,7 +34,7 @@ export type SheetRow = {
   dispatchDate: Date | null; dispatchDateShopify: Date | null; awb: string | null; trackingNo: string | null; trackingNos?: string | null;
   deliveryCharges: number | null; shippingCharge: number | null; landingPrice?: number | null;
   /** Delhivery freight (see lib/delhivery.ts): the shipment to the customer, and the return trip of an RTO order. */
-  freightForward?: number | null; freightRto?: number | null;
+  freightForward?: number | null; freightRto?: number | null; freightTotal?: number | null;
   /** JSON of the order's items (see order-map.ts); null / empty = one row from productName and qty. */
   items?: string | null;
 };
@@ -70,7 +70,7 @@ export function rowToValues(r: SheetRow, index = 0, rtoMode: RtoMode = "sum"): (
     return sub;
   }
   // Delivery Charges (AA): what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line
-  const dc = deliveryCharge({ status: r.status, deliveryCharges: r.deliveryCharges, shippingCharge: r.shippingCharge, freightForward: hasTracking(r) ? r.freightForward : null, freightRto: hasTracking(r) ? r.freightRto : null }, rtoMode).value;
+  const dc = deliveryCharge({ status: r.status, deliveryCharges: r.deliveryCharges, shippingCharge: r.shippingCharge, freightForward: hasTracking(r) ? r.freightForward : null, freightRto: hasTracking(r) ? r.freightRto : null, freightTotal: hasTracking(r) ? r.freightTotal : null }, rtoMode).value;
   return [
     day(r.callDate), text(r.employeeName), text(r.orderName), day(r.orderDate), text(r.customerName), it.name,
     it.quantity, r.amount ?? "", text(r.paymentType), text(r.primaryMobile), text(r.altMobile ?? r.altMobileShopify),

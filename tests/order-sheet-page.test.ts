@@ -62,7 +62,7 @@ test("Order Update page: the Delivery Charges card and the freight columns", asy
   const render = async (delhivery: any) => (await render1(delhivery, "overview")) + (await render1(delhivery, "sheet")); // the card is on Overview, the columns on Sheet
   const off = await render({ configured: false, missing: ["DELHIVERY_API_TOKEN", "DELHIVERY_ORIGIN_PIN"], pending: 0, mode: "S", rtoMode: "sum", defaultWeightG: 500, billing: { configured: false, missing: ["DELHIVERY_BILLING_URL"] } });
   for (const t of ["Delivery Charges", "Total delivery charges", "Forward (to the customer)", "RTO (return trip)", "Average per order", ">RTO Charges<", "Total P/L", "RTO order value", "Delhivery cost of RTO", "Delhivery not set up", "DELHIVERY_API_TOKEN, DELHIVERY_ORIGIN_PIN"]) assert.ok(off.includes(t), t);
-  for (const t of ["Upload Delhivery invoice CSV", "DELHIVERY_BILLING_URL"]) assert.ok(off.includes(t), t);
+  for (const t of ["Upload Delhivery wallet report", "Upload Delhivery invoice CSV", "DELHIVERY_BILLING_URL"]) assert.ok(off.includes(t), t);
   assert.ok(!off.includes(">Freight (Delhivery)<"), "Freight and Delivery Charges are one column now");
   assert.ok(off.includes("₹170"), "total = 60 (delivered) + 55 + 55 (the returned order costs forward + return)");
   assert.ok(off.includes("₹115"), "forward = 60 + 55");

@@ -131,6 +131,8 @@ export type ChargeRow = {
   shippingCharge: number | null | undefined; // what the CUSTOMER paid Shopify for shipping (not a cost; the last resort)
   freightForward: number | null | undefined;
   freightRto: number | null | undefined;
+  /** One real total for the parcel (the Delhivery wallet): forward and return together. It replaces forward / RTO and is never added to them. */
+  freightTotal?: number | null;
 };
 
 /** An order without any tracking id (Shopify tracking number, tracking numbers of several parcels, or one typed in the sheet) has no Delhivery charge: it is shown blank. */
@@ -150,6 +152,7 @@ const n2 = (x: number) => Math.round(x * 100) / 100;
  */
 export function deliveryCharge(r: ChargeRow, rtoMode: RtoMode = "sum"): DeliveryCharge {
   if (typeof r.deliveryCharges === "number" && Number.isFinite(r.deliveryCharges)) return { value: r.deliveryCharges, source: "manual" };
+  if (typeof r.freightTotal === "number" && Number.isFinite(r.freightTotal)) return { value: n2(r.freightTotal), source: "delhivery" };
   const fwd = typeof r.freightForward === "number" ? r.freightForward : null;
   const rto = typeof r.freightRto === "number" ? r.freightRto : null;
   if (fwd !== null || rto !== null) {

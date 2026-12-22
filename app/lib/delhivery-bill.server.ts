@@ -4,6 +4,8 @@ import { logEvent } from "./log.server";
 import { scheduleSheetPush } from "./google-sheets.server";
 import { parcelKey } from "./order-money";
 import { billingApiConfig, billingUrl, parseBillCsv, readPath, type BillLine } from "./delhivery-bill";
+import { parseWalletSheets, readXlsx, type WalletSheet } from "./delhivery-wallet";
+import { parseCsv } from "./seo/csv";
 
 const g = globalThis as unknown as { __delhiveryBill?: { running: boolean; pauseUntil: number } };
 const state = (g.__delhiveryBill ??= { running: false, pauseUntil: 0 });
@@ -14,17 +16,17 @@ const TIMEOUT_MS = 15_000;
 const PAUSE_MS = 5 * 60_000;
 
 /** The orders of each parcel (tracking id) of a shop: orders with several tracking ids are never matched. */
-async function ordersByAwb(shop: string, awbs: string[]): Promise<Map<string, { id: string }[]>> {
-  const out = new Map<string, { id: string }[]>();
+async function ordersByAwb(shop: string, awbs: string[]): Promise<Map<string, { id: string; status: string }[]>> {
+  const out = new Map<string, { id: string; status: string }[]>();
   for (let i = 0; i < awbs.length; i += CHUNK) {
     const chunk = awbs.slice(i, i + CHUNK);
     const rows = await prisma.orderSheet.findMany({
       where: { shop, isManual: false, OR: [{ trackingNo: { in: chunk } }, { awb: { in: chunk } }, { trackingNos: { in: chunk } }] },
-      select: { id: true, awb: true, trackingNo: true, trackingNos: true },
+      select: { id: true, status: true, awb: true, trackingNo: true, trackingNos: true },
     });
     for (const r of rows) {
       const k = parcelKey(r);
-      if (k && chunk.includes(k)) (out.get(k) ?? out.set(k, []).get(k)!).push({ id: r.id });
+      if (k && chunk.includes(k)) (out.get(k) ?? out.set(k, []).get(k)!).push({ id: r.id, status: r.status });
     }
   }
   return out;
@@ -62,6 +64,55 @@ export async function importBillCsv(shop: string, text: string): Promise<BillImp
     scheduleSheetPush(shop);
     await logEvent({ shop, source: "shopify", event: "delhivery_bill_csv", detail: `${out.matched} parcels, ${out.orders} orders` });
   }
+  return out;
+}
+
+export type WalletImport = {
+  awbs: number; matched: number; orders: number; unmatched: string[]; pending: number; negative: string[];
+  other: { rows: number; net: number }; claimsTotal: number; rows: number; from: string; to: string; problems: string[]; ok: boolean;
+};
+
+/**
+ * An uploaded Delhivery wallet report (.xlsx, or its Deductions/Refunds as .csv). The real charge of a parcel = its debits - its credits.
+ * Only orders whose tracking id is in the report change; every other order, and every report row without a tracking id, is left alone.
+ */
+export async function importWalletReport(shop: string, file: { name: string; bytes: Uint8Array }): Promise<WalletImport> {
+  const empty: WalletImport = { awbs: 0, matched: 0, orders: 0, unmatched: [], pending: 0, negative: [], other: { rows: 0, net: 0 }, claimsTotal: 0, rows: 0, from: "", to: "", problems: [], ok: false };
+  let sheets: WalletSheet[];
+  try {
+    if (/\.csv$/i.test(file.name)) sheets = [{ name: file.name, rows: parseCsv(new TextDecoder().decode(file.bytes)) }];
+    else sheets = readXlsx(file.bytes);
+  } catch (e) {
+    return { ...empty, problems: [(e as Error).message] };
+  }
+  const parsed = parseWalletSheets(sheets);
+  const out: WalletImport = { ...empty, awbs: parsed.awbs.length, negative: parsed.negative, other: parsed.other, claimsTotal: parsed.claimsTotal, rows: parsed.rows, from: parsed.from, to: parsed.to, problems: parsed.problems };
+  if (!parsed.awbs.length) return out;
+  const found = await ordersByAwb(shop, parsed.awbs.map((a) => a.awb));
+  const now = new Date();
+  for (const a of parsed.awbs) {
+    const orders = found.get(a.awb);
+    if (!orders?.length) {
+      out.unmatched.push(a.awb);
+      continue;
+    }
+    // Delhivery books the pickup charge ("Manifested") first and replaces it only when the weight differs. For a parcel that is already
+    // delivered or returned that charge is final; only a parcel still on its way can still change.
+    const pending = a.provisional && !orders.some((o) => o.status === "Delivered" || o.status === "RTO");
+    // one total for forward + return: billedRto 0 only says "no separate return part" (the sheet shows the total)
+    await prisma.orderSheet.updateMany({
+      where: { id: { in: orders.map((o) => o.id) } },
+      data: { billedForward: a.net, billedRto: 0, billedAt: now, billedCheckedAt: now, billedSource: pending ? "wallet-pending" : "wallet" },
+    });
+    out.matched++;
+    out.orders += orders.length;
+    if (pending) out.pending++;
+  }
+  out.ok = out.matched > 0;
+  if (out.matched) {
+    scheduleSheetPush(shop);
+    await logEvent({ shop, source: "shopify", event: "delhivery_wallet_report", detail: `${out.matched} parcels, ${out.orders} orders, ${out.pending} not weighed yet` });
+  } else out.problems.push("No parcel of this report matched an order of this store.");
   return out;
 }
 

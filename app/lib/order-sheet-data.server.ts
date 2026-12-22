@@ -9,9 +9,9 @@ import { loadMoneyCtx } from "./order-money.server.ts";
 
 const PAGE_SIZE = 50;
 const rtoMode = (): RtoMode => ((process.env.DELHIVERY_RTO_MODE ?? "sum").trim().toLowerCase() === "replace" ? "replace" : "sum");
-type ChargeInput = { status: string; deliveryCharges: number | null; shippingCharge: number | null; freightForward: number | null; freightRto: number | null; trackingNo: string | null; trackingNos: string | null; awb: string | null };
+type ChargeInput = { status: string; deliveryCharges: number | null; shippingCharge: number | null; freightForward: number | null; freightRto: number | null; freightTotal?: number | null; trackingNo: string | null; trackingNos: string | null; awb: string | null };
 // no tracking id: no Delhivery charge (a charge a person typed still counts)
-const charge = (r: ChargeInput) => deliveryCharge(hasTracking(r) ? r : { ...r, freightForward: null, freightRto: null }, rtoMode());
+const charge = (r: ChargeInput) => deliveryCharge(hasTracking(r) ? r : { ...r, freightForward: null, freightRto: null, freightTotal: null }, rtoMode());
 
 /**
  * The money cards: what delivery costs, what the returned (RTO) orders cost, and the profit / loss, for the orders the page is showing
@@ -26,13 +26,13 @@ export async function deliverySummary(where: Record<string, unknown>, ctx: Money
     where: { ...where, isManual: false },
     select: {
       id: true, status: true, amount: true, qty: true, items: true, landingPrice: true, isManual: true,
-      deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, billedForward: true, billedRto: true, trackingNo: true, trackingNos: true, awb: true,
+      deliveryCharges: true, shippingCharge: true, freightForward: true, freightRto: true, billedForward: true, billedRto: true, billedSource: true, trackingNo: true, trackingNos: true, awb: true,
     },
     take: 50_000,
   });
   const mode = rtoMode();
   const out = {
-    total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, billed: 0, estimated: 0,
+    total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, billed: 0, billedPending: 0, estimated: 0,
     rtoOrders: 0, rtoItems: 0, rtoValue: 0, rtoCost: 0, rtoCostOrders: 0, rtoNoCharge: 0,
     pnlOrders: 0, pnlSkipped: 0, pnlNoLanding: 0, pnlNoFreight: 0, orderValue: 0, landing: 0, freight: 0, profit: 0,
   };
@@ -61,7 +61,10 @@ export async function deliverySummary(where: Record<string, unknown>, ctx: Money
         else if (c.source === "shopify") out.shopify += c.value; // the shipping line the customer paid: no Delhivery number yet, not a Delhivery cost
         else {
           // a Delhivery number: the real bill when there is one, else the estimate
-          if (r.chargeBilled) out.billed++;
+          if (r.chargeBilled) {
+            out.billed++;
+            if (r.chargePending) out.billedPending++;
+          }
           else out.estimated++;
           if (r.status === "RTO") {
             const rto = r.freightRto ?? 0;
@@ -99,7 +102,7 @@ export async function deliverySummary(where: Record<string, unknown>, ctx: Money
 
 const EXPORT_MAX = 20_000;
 const NO_DELIVERY = {
-  total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, billed: 0, estimated: 0, average: 0,
+  total: 0, forward: 0, rto: 0, typed: 0, shopify: 0, orders: 0, withCharge: 0, missing: 0, billed: 0, billedPending: 0, estimated: 0, average: 0,
   rtoOrders: 0, rtoItems: 0, rtoValue: 0, rtoCost: 0, rtoCostOrders: 0, rtoNoCharge: 0,
   pnlOrders: 0, pnlSkipped: 0, pnlNoLanding: 0, pnlNoFreight: 0, orderValue: 0, landing: 0, freight: 0, profit: 0,
 };
@@ -211,7 +214,7 @@ function toSheetRow(row: Awaited<ReturnType<typeof prisma.orderSheet.findMany>>[
         dispatchDate: iso(r.dispatchDate ?? r.dispatchDateShopify), awb: r.awb ?? r.trackingNos ?? r.trackingNo,
         // Delivery Charges: what a person typed, else Delhivery's freight (forward + RTO for a returned order), else Shopify's shipping line (see lib/delhivery.ts)
         deliveryCharges: dc.value,
-        deliverySource: r.chargeBilled && dc.source === "delhivery" ? "bill" : dc.source,
+        deliverySource: r.chargeBilled && dc.source === "delhivery" ? (r.chargePending ? "bill-pending" : "bill") : dc.source,
         freightRto: hasTracking(r) ? r.freightRto : null, freightNote: hasTracking(r) ? r.freightNote : null,
         landingPrice: r.landingPrice,
         landingFrom: r.landingFrom,
